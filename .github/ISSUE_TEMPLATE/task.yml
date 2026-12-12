@@ -1,0 +1,57 @@
+name: Task
+description: Track an owned Hasseb implementation task
+title: "[Task] "
+labels: ["type:feature"]
+body:
+  - type: input
+    id: task_id
+    attributes:
+      label: Task ID
+      description: "Example: P1-T1"
+      placeholder: "P1-T1"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Task description
+      description: Explain the implementation and dependencies.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List measurable checks from TASKS.md.
+    validations:
+      required: true
+  - type: dropdown
+    id: owner
+    attributes:
+      label: Owner
+      options:
+        - P1
+        - P2
+        - P3
+        - P4
+        - P5
+        - P6
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - priority:high
+        - priority:medium
+        - priority:low
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Owned files
+      placeholder: "lib/models/expense.dart"
+    validations:
+      required: true
