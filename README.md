@@ -1,12 +1,37 @@
 # Hasseb (حاسب)
 
-Hasseb is an offline-first personal expense tracker for Egyptian university students. Its primary question is: **“How much can I spend today?”**
+Hasseb is a Flutter project for Egyptian university students who budget around a monthly allowance. The planned app answers **“How much can I spend today?”** and keeps expense entry, history and budget calculations available offline.
 
-> [Central task register](TASKS.md) — P1–P6 ownership, task IDs, dependencies, acceptance criteria, and the five-day workflow.
+## Current implementation and gaps
 
-## Project overview
+| Area | What is in the repository |
+|---|---|
+| App | The entry point displays “Hasseb - repository scaffold”. The other 50 Dart files under `lib/` contain only comments. Routing, expense storage and budget calculations still need implementation. |
+| Tests | One widget test checks the scaffold text. The other six test files, including the integration test, assert `true`. Offline saving, restart and budget totals still need behavioral tests. |
+| Day 1 decisions | P1 and P5 need a decision on the Need/Want field. P2 needs to verify the currency codes, rate direction and timestamp from a real API response before P5 offers foreign currencies. |
+| Submission | The checkout has no registered project image, demo screenshots or release APK. P3 owns the in-app image and P6 coordinates screenshots and release verification. |
 
-Hasseb records daily spending, manages allowance-based budgets, summarizes monthly activity, and helps users stay within their budget. The MVP includes onboarding, a Home dashboard, expense add/edit/delete, history, statistics, settings, themes, and optional live currency-rate information.
+## Six-person team responsibilities
+
+| Member | Responsibility | First handoff |
+|---|---|---|
+| P1 | Models, storage, startup and expense/settings providers | Give P3, P4 and P5 a common save/load API. Verify that a saved expense keeps its ID after restart. |
+| P2 | Budget math, Quick Add parser, history filters, statistics and currency lookup | Give P4 and P6 a fixed-date calculation with expected totals, and P5 a verified timestamped quote. |
+| P3 | Theme, shared widgets, routing and app entry | Connect onboarding, Home and expense entry. Give P5 the shared expense-row callback. |
+| P4 | Onboarding, Home and Quick Add | Save a valid budget and show the updated available amount immediately after an expense is added. |
+| P5 | Expense form, Details, History, edit/delete and Undo | Save an EGP expense offline and open it from History by ID. |
+| P6 | Statistics, Settings, integration tests and release QA | Prepare the offline restart test, then check the integrated app on a device and record the results. |
+
+P1 owns the shared exception contract. P4 owns the Home-specific widgets and P5 owns the month selector. P3 owns the remaining shared widgets. Use the existing task IDs when opening issues. [Detailed assignments and acceptance criteria](TASKS.md#six-member-handoff) · [Task issue form](.github/ISSUE_TEMPLATE/task.yml) · [Pull request template](.github/PULL_REQUEST_TEMPLATE.md)
+
+## First offline demo · Day 2 target
+
+1. Start offline with empty storage and the test date set to **1 March 2028**. Complete onboarding with a monthly budget of **EGP 3,100** and allowance day **1**.
+2. Open Home. The 31-day cycle gives a daily target of **EGP 100**.
+3. Save **Lunch** for **EGP 35**. Home should show **EGP 65** available, and History should contain one Lunch entry.
+4. Close and reopen the app while offline. It should open directly to Home with the same budget, available amount and single expense.
+
+The full walkthrough also covers a cross-month edit, Undo and cached exchange rates. [Shared offline acceptance scenario](TASKS.md#shared-offline-acceptance-scenario)
 
 ## Problem statement
 
@@ -24,7 +49,7 @@ Students commonly receive a monthly allowance but need a clear, practical answer
 
 Egyptian university students aged approximately 18–23 who live on a monthly allowance or regular small income and spend on food, transport, phone/internet, study materials, outings, bills, and health.
 
-## Complete user lifecycle
+## Planned user lifecycle
 
 1. First launch shows onboarding.
 2. The user enters a monthly budget and allowance day (1–28).
@@ -49,9 +74,9 @@ Egyptian university students aged approximately 18–23 who live on a monthly al
 
 ## MVP scope decision: Need/Want
 
-The Expense model currently includes `isNeed`, but the team has not approved whether Need/Want belongs in the five-day MVP. It remains pending: either retain the field and form selector or defer both to stretch scope. No separate expense type or duplicate Need/Want model may be added before the Day 1 decision.
+The proposed Expense model lists `isNeed`, but the team has not approved whether Need/Want belongs in the five-day MVP. It remains pending: either retain the field and form selector or defer both to stretch scope. No separate expense type or duplicate Need/Want model may be added before the Day 1 decision.
 
-## Main application features
+## Planned application features
 
 - Onboarding and route guard
 - Home daily-limit card and allowance countdown
@@ -64,7 +89,7 @@ The Expense model currently includes `isNeed`, but the team has not approved whe
 - Offline-first local persistence
 - Optional live currency-rate lookup with timestamped cache fallback
 
-## Application screens
+## Planned screens and routes
 
 | Screen | Route | Purpose |
 |---|---|---|
@@ -114,6 +139,7 @@ The versions below come from `pubspec.yaml`:
 - `shared_preferences ^2.5.6`
 - `intl ^0.20.3`
 - `flutter_slidable ^5.2.0`
+- `material_ui ^1.1.0`
 - `cupertino_icons ^1.0.8`
 - `flutter_lints ^6.0.0`
 
@@ -168,19 +194,6 @@ flutter run
 | 3 | Complete Home, Quick Add, History, Statistics, currency, and primary user journeys |
 | 4 | Themes, states, validation, edge cases, offline behavior, and regression tests |
 | 5 | Device QA, bug fixes, analyzer/tests/build verification, and demo rehearsal |
-
-## Six-person team responsibilities
-
-| Owner | Responsibility |
-|---|---|
-| P1 | Core/data: enums, models, storage, startup, expense/settings providers |
-| P2 | Logic/networking: calculations, Quick Add, filters, pagination, currency, statistics providers |
-| P3 | Design/navigation: theme, shared widgets, app root, router, ShellRoute |
-| P4 | Home/onboarding: onboarding and Home components/screens |
-| P5 | Expenses/history: expense form, validator, Expense Details, History, delete/Undo |
-| P6 | Statistics/settings/QA: Statistics, Settings, formatting, tests, release verification |
-
-No team member is assigned by name or GitHub username in this repository setup.
 
 ## Submission requirements
 

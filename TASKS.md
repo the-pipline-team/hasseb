@@ -71,7 +71,7 @@ The team must mark one option in the Day 1 meeting before P1 and P5 implement th
 | P1-T4 | Implement expense mutations | `expenses_provider.dart` | Add/update/delete/Undo, cross-month moves, affected-month writes | P1-T1–P1-T3 | P0 | 5h | [ ] |
 | P1-T5 | Implement settings/theme state | `settings_provider.dart`, `theme_provider.dart` | Persisted budget, allowance day, onboarded and the single `AppSettings.themeMode` value | P1-T1–P1-T3 | P0 | 4h | [ ] |
 
-`Expense` must contain `id`, `title`, `amount`, `currencyCode`, `exchangeRate`, `amountInEgp`, `exchangeRateTimestamp`, `category`, `wallet`, `isNeed`, `date`, and nullable `note`. `amountInEgp` is the only financial value used for calculations. EGP expenses use `exchangeRate = 1`.
+`Expense` must contain `id`, `title`, `amount`, `currencyCode`, `exchangeRate`, `amountInEgp`, `exchangeRateTimestamp`, `category`, `wallet`, `date`, and nullable `note`. Include `isNeed` only if the team selects Option A above. `amountInEgp` is the only financial value used for calculations. EGP expenses use `exchangeRate = 1`.
 
 Storage uses `settings` and `expenses_YYYY_MM`. Cross-month edits move the ID from the old month to the new month without duplicates. Normal mutations rewrite only affected month keys. Malformed data must be recoverable and must not silently erase unrelated valid months.
 
@@ -329,3 +329,32 @@ Task-specific P0/P1 blockers must be reported clearly. P0 blocks release.
 - Public GitHub repository.
 - README, screenshots and release APK.
 - Riverpod is strongly recommended but not mandatory for course credit.
+
+## Six-member handoff
+
+Use these first milestones with the existing task IDs. Aim to demonstrate one offline EGP expense surviving restart by the end of Day 2. Keep the live API and cached-rate checks on the five-day submission plan.
+
+| Member | First deliverable | Handoff or acceptance check |
+|---|---|---|
+| P1 · Core data (P1-T1–T5) | Publish the Expense and AppSettings contracts, then persist onboarding and a single EGP expense. | P3 can distinguish loading, first launch and returning user. P4 and P5 can save through the same provider. Reloading returns the original expense ID once. |
+| P2 · Calculations and currency (P2-T1–T5) | Publish a fixed-date budget example for P4 and month totals for P6. Verify the real API response and rate direction for P5 on Day 1. | Tests cover the allowance boundary and the example below. Give P5 the supported codes and an example timestamped quote. |
+| P3 · Navigation and shared UI (P3-T1–T5) | Connect startup, onboarding, Home and Add/Edit routes. Supply the expense-row callback to P5 and register the required project image. | First launch opens onboarding, returning users reach Home and selecting a row opens Details for its ID. Show the asset on a screen. |
+| P4 · Onboarding and Home (P4-T1–T4) | Validate and save a budget and allowance day. Show the daily target, spending today and available amount from P2. | Onboarding rejects day 29. Saving an expense updates Home immediately. Quick Add with an unknown category opens the prefilled form. |
+| P5 · Expenses and History (P5-T1–T6) | Deliver manual EGP entry and History first. Then add edit, Details, Undo and the verified conversion flow. | An offline expense is visible in History. Moving it to another month leaves one copy. A title-only edit preserves the rate and timestamp. |
+| P6 · Statistics, Settings and QA (P6-T1–T5) | Prepare the offline walkthrough while providers are being built. Connect monthly totals and persisted settings, then run the walkthrough against the integrated app. | Record observed totals, restart behavior and release-device results. Each feature owner supplies their own regression tests for P6 to run with the suite. |
+
+### Shared offline acceptance scenario
+
+Use a fixed local date of 1 March 2028 in tests, a monthly budget of EGP 3,100 and allowance day 1. Start with empty storage and keep the device offline.
+
+| Action | Expected result | Members |
+|---|---|---|
+| Complete onboarding and open Home. | Daily target and available amount both show EGP 100 across the 31-day cycle. | P1, P2, P3, P4 |
+| Add “Lunch” for EGP 35 under Food on 1 March. | Home shows EGP 35 spent and EGP 65 available. March History has one row and March Statistics shows Food at EGP 35. | P2, P4, P5, P6 |
+| Close and reopen the app from its launcher. | Home opens directly. The saved budget and the single Lunch expense survive restart. | P1, P3, P6 |
+| Edit Lunch's purchase date to 29 February 2028. | March History is empty, March spending is zero, and February contains the same ID once. Home returns to EGP 100 available. | P1, P2, P4, P5, P6 |
+| Delete Lunch from February and tap Undo within three seconds. | February Food returns to EGP 35 and the restored row opens the same Details record. | P1, P3, P5, P6 |
+
+For the separate currency check, P2 supplies a recorded response from the chosen API. P5 saves an expense with that quote, edits its title after the quote changes, and checks that the stored EGP amount, rate and timestamp all match the original. P6 repeats foreign entry offline with an empty cache and verifies that the form explains the missing rate and still permits a separate EGP entry.
+
+Use the [task issue form](.github/ISSUE_TEMPLATE/task.yml) with the existing task ID. Copy the relevant scenario row into its acceptance criteria. Record the device, app revision, expected result and observed result in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
