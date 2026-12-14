@@ -16,15 +16,15 @@ void main() {
   final savedAt = DateTime(2028, 3, 1, 13, 31);
 
   Expense lunch({String? note}) => Expense.egp(
-    id: 'exp-1',
-    title: 'Lunch',
-    amount: 35,
-    category: ExpenseCategory.food,
-    wallet: Wallet.cash,
-    date: march1,
-    savedAt: savedAt,
-    note: note,
-  );
+        id: 'exp-1',
+        title: 'Lunch',
+        amount: 35,
+        category: ExpenseCategory.food,
+        wallet: Wallet.cash,
+        date: march1,
+        savedAt: savedAt,
+        note: note,
+      );
 
   group('enums', () {
     test('known values round-trip through JSON', () {
@@ -36,11 +36,17 @@ void main() {
       }
     });
 
-    test('unknown or missing values fall back safely', () {
+    test('unknown non-empty values fall back safely', () {
       expect(ExpenseCategory.fromJson('crypto'), ExpenseCategory.other);
-      expect(ExpenseCategory.fromJson(null), ExpenseCategory.other);
       expect(ExpenseCategory.tryParse(42), isNull);
       expect(Wallet.fromJson('gold'), Wallet.cash);
+    });
+
+    test('missing, null, empty or non-string values throw', () {
+      for (final bad in <Object?>[null, '', '   ', 42, true]) {
+        expect(() => ExpenseCategory.fromJson(bad), throwsFormatException);
+        expect(() => Wallet.fromJson(bad), throwsFormatException);
+      }
     });
   });
 
@@ -79,6 +85,22 @@ void main() {
     test('unknown category in stored data becomes other, not an error', () {
       final json = lunch().toJson()..['category'] = 'unknown_future_value';
       expect(Expense.fromJson(json).category, ExpenseCategory.other);
+    });
+
+    test('missing or null category/wallet throw FormatException', () {
+      for (final field in ['category', 'wallet']) {
+        final missing = lunch().toJson()..remove(field);
+        final nulled = lunch().toJson()..[field] = null;
+        final wrongType = lunch().toJson()..[field] = 7;
+        expect(() => Expense.fromJson(missing), throwsFormatException);
+        expect(() => Expense.fromJson(nulled), throwsFormatException);
+        expect(() => Expense.fromJson(wrongType), throwsFormatException);
+      }
+    });
+
+    test('unknown wallet in stored data becomes cash, not an error', () {
+      final json = lunch().toJson()..['wallet'] = 'crypto_wallet';
+      expect(Expense.fromJson(json).wallet, Wallet.cash);
     });
 
     test('missing or wrongly typed fields throw FormatException', () {
