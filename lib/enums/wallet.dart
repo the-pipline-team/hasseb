@@ -42,7 +42,17 @@ enum Wallet {
     return null;
   }
 
-  /// Reads a wallet from JSON. Unknown or missing values fall back to
-  /// [defaultWallet] so one bad field does not discard the whole expense.
-  static Wallet fromJson(Object? value) => tryParse(value) ?? defaultWallet;
+  /// Reads a wallet from JSON.
+  ///
+  /// - Missing, `null`, empty or non-string value → throws [FormatException],
+  ///   because `wallet` is a REQUIRED field.
+  /// - A non-empty but unknown string → falls back to [defaultWallet], so one
+  ///   unrecognised value does not discard the whole expense.
+  static Wallet fromJson(Object? value) {
+    if (value is! String || value.trim().isEmpty) {
+      throw FormatException(
+          'Field "wallet" is required and must be a string', value);
+    }
+    return tryParse(value) ?? defaultWallet;
+  }
 }
