@@ -66,10 +66,18 @@ enum ExpenseCategory {
 
   /// Reads a category from JSON.
   ///
-  /// Unknown or missing values fall back to [ExpenseCategory.other] instead
-  /// of throwing. This keeps an otherwise valid expense visible in History
-  /// rather than losing it because of one unrecognised field
-  /// (TASKS.md: "Malformed data must be recoverable").
-  static ExpenseCategory fromJson(Object? value) =>
-      tryParse(value) ?? ExpenseCategory.other;
+  /// - Missing, `null`, empty or non-string value → throws [FormatException].
+  ///   `category` is a REQUIRED field, so its absence means the record is
+  ///   broken, exactly like a missing `id` or `amount`.
+  /// - A non-empty string that this app version doesn't know (for example a
+  ///   category added by a newer version) → falls back to
+  ///   [ExpenseCategory.other]. The expense stays visible in History instead
+  ///   of being lost (TASKS.md: "Malformed data must be recoverable").
+  static ExpenseCategory fromJson(Object? value) {
+    if (value is! String || value.trim().isEmpty) {
+      throw FormatException(
+          'Field "category" is required and must be a string', value);
+    }
+    return tryParse(value) ?? ExpenseCategory.other;
+  }
 }
