@@ -54,13 +54,6 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   integration_test:
     sdk: flutter
-  flutter_launcher_icons: ^0.14.4
-
-flutter_launcher_icons:
-  android: true
-  ios: true
-  image_path: "assets/icons/appicon.png"
-  remove_alpha_ios: true
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -74,6 +67,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icons/
+    - assets/fonts/OFL.txt
   fonts:
     - family: Inter
       fonts:

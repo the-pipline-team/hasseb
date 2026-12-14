@@ -1,4 +1,3 @@
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 @immutable
@@ -174,11 +173,18 @@ class AppColors extends ThemeExtension<AppColors> {
           : other.skyGradient.last;
       return Color.lerp(from, to, t) ?? from;
     });
-    final interpolatedChart = List<Color>.generate(
-      4,
-      (index) => Color.lerp(chartShades[index], other.chartShades[index], t)!,
-      growable: false,
-    );
+    final maxChartLength = chartShades.length > other.chartShades.length
+        ? chartShades.length
+        : other.chartShades.length;
+    final interpolatedChart = List<Color>.generate(maxChartLength, (index) {
+      final from = index < chartShades.length
+          ? chartShades[index]
+          : chartShades.last;
+      final to = index < other.chartShades.length
+          ? other.chartShades[index]
+          : other.chartShades.last;
+      return Color.lerp(from, to, t) ?? from;
+    });
 
     return AppColors(
       primary: Color.lerp(primary, other.primary, t)!,
@@ -204,8 +210,6 @@ class AppColors extends ThemeExtension<AppColors> {
     );
   }
 }
-
-typedef HassebColors = AppColors;
 
 extension AppColorsContext on BuildContext {
   AppColors get colors =>

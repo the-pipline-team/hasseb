@@ -1,4 +1,3 @@
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
@@ -42,12 +41,8 @@ abstract final class AppTheme {
       onError: colors.onCoral,
       surface: colors.surface,
       onSurface: colors.onSurface,
-      inverseSurface: brightness == Brightness.light
-          ? const Color(0xFF111218)
-          : const Color(0xFFF4F5FA),
-      onInverseSurface: brightness == Brightness.light
-          ? const Color(0xFFFFFFFF)
-          : const Color(0xFF111218),
+      inverseSurface: colors.onSurface,
+      onInverseSurface: colors.surface,
     );
 
     final textTheme = TextTheme(
@@ -60,7 +55,7 @@ abstract final class AppTheme {
         color: colors.onSurface,
       ),
       titleMedium: AppTypography.titleMd.copyWith(color: colors.onSurface),
-      titleLarge: AppTypography.titleMd.copyWith(color: colors.onSurface),
+      titleLarge: AppTypography.headlineMd.copyWith(color: colors.onSurface),
       bodyLarge: AppTypography.bodyMd.copyWith(color: colors.onSurface),
       bodyMedium: AppTypography.bodyMd.copyWith(color: colors.onSurface),
       bodySmall: AppTypography.bodySm.copyWith(color: colors.onSurface),
@@ -74,7 +69,9 @@ abstract final class AppTheme {
       fontFamily: AppTypography.fontFamily,
       colorScheme: colorScheme,
       textTheme: textTheme,
-      scaffoldBackgroundColor: Colors.transparent,
+      // AtmosphericBackground (P3-T2) draws the sky gradient per route;
+      // the solid token prevents black windows/transitions.
+      scaffoldBackgroundColor: colors.background,
       canvasColor: colors.surface,
       cardColor: colors.glass,
       dividerColor: colors.glassBorder,
@@ -114,8 +111,8 @@ abstract final class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: colors.primary,
-          foregroundColor: colors.onPrimary,
+          backgroundColor: colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
           minimumSize: const Size(48, 48),
           textStyle: AppTypography.labelLg,
           shape: const StadiumBorder(),
