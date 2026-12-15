@@ -3,7 +3,7 @@
 // Owner: P2 — Logic and Networking (task P2-T3)
 // Used by: P5's History page (month selector, search box, category chips,
 // "load more"). filteredExpensesProvider (history_providers.dart) combines
-// this filter with P1's expensesProvider once P1-T4 lands.
+// this filter with the expense list (p2_sources.dart).
 //
 // PROPOSED CONTRACT (TASKS.md Day 1 lock: needs team approval):
 //   NotifierProvider<HistoryFilterNotifier, HistoryFilter>

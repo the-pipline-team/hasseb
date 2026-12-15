@@ -1,21 +1,43 @@
 // lib/providers/history_providers.dart
 //
 // Owner: P2 — Logic and Networking (task P2-T3)
-// BLOCKED on P1-T4: expensesProvider is still a TODO stub.
-// Ready now: historyFilterProvider (history_filter_provider.dart) and the
-// tested logic in lib/logic/history_filter.dart. Wiring once P1 lands:
+// Used by: P5's History page, with historyFilterProvider for the controls.
 //
-//   historyMonthProvider     → HistoryMonth.of(
-//                                 ref.watch(expensesProvider),
-//                                 year, month)
-//       where (year, month) = ref.watch(historyFilterProvider
-//                                 .select((f) => (f.year, f.month)))
-//       → recomputed ONLY when the expenses or the month change, not on
-//         every keystroke (the heavy part: duplicates, sort, normalize).
-//   filteredExpensesProvider → filterMonth(
-//                                 ref.watch(historyMonthProvider),
-//                                 ref.watch(historyFilterProvider))
-//       → cheap per keystroke / category / "load more".
-//   returns ExpensePage { items (newest first), totalMatches, hasMore };
-//   P5 should still debounce the search field (~250 ms).
-//   P5 calls ref.read(historyFilterProvider.notifier).loadMore().
+// PROPOSED CONTRACT (TASKS.md Day 1 lock: needs team approval):
+//   historyMonthProvider     Provider<AsyncValue<HistoryMonth>>
+//   filteredExpensesProvider Provider<AsyncValue<ExpensePage>>
+//     ExpensePage { items (newest first), totalMatches, hasMore }
+// Load more: ref.read(historyFilterProvider.notifier).loadMore().
+// Loading and errors pass through from P1 (expenseSourceProvider).
+//
+// TWO STEPS, for speed (audit 5):
+//   historyMonthProvider: the heavy part (duplicates, month filter, sort,
+//     search normalization). Rebuilt ONLY when the expenses or the selected
+//     year/month change, never on a keystroke, category tap or page.
+//   filteredExpensesProvider: cheap scan of the prepared month, per
+//     search / category / page change.
+// P5 should still debounce the search field (~250 ms).
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../logic/history_filter.dart';
+import 'history_filter_provider.dart';
+import 'p2_sources.dart';
+
+final historyMonthProvider = Provider<AsyncValue<HistoryMonth>>((ref) {
+  final (year, month) = ref.watch(
+    historyFilterProvider.select((f) => (f.year, f.month)),
+  );
+  return mapAsync(
+    ref.watch(expenseSourceProvider),
+    (expenses) => HistoryMonth.of(expenses, year, month),
+  );
+});
+
+final filteredExpensesProvider = Provider<AsyncValue<ExpensePage>>((ref) {
+  final filter = ref.watch(historyFilterProvider);
+  return mapAsync(
+    ref.watch(historyMonthProvider),
+    (prepared) => filterMonth(prepared, filter),
+  );
+});

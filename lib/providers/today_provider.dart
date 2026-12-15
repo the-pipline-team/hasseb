@@ -1,8 +1,8 @@
 // lib/providers/today_provider.dart
 //
 // Owner: P2 — Logic and Networking (task P2-T3)
-// Used by: the derived providers (daily limit, days left, today's list) once
-// P1's expensesProvider and settingsProvider land, and P3's app lifecycle.
+// Used by: the derived providers (daily limit, days left, today's list,
+// daily_limit_providers.dart) and P3's app lifecycle.
 //
 // ONE "today" for the whole app (review round 2). Every screen that depends
 // on the date watches todayProvider, so Home, the daily limit and the Today
