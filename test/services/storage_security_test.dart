@@ -683,6 +683,9 @@ class RefusingBackupPrefs implements SharedPreferences {
   Set<String> getKeys() => _inner.getKeys();
 
   @override
+  Future<void> reload() => _inner.reload();
+
+  @override
   Future<bool> remove(String key) => _inner.remove(key);
 
   @override
@@ -730,6 +733,9 @@ class FlakyPrefs implements SharedPreferences {
 
   @override
   Set<String> getKeys() => _inner.getKeys();
+
+  @override
+  Future<void> reload() => _inner.reload();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

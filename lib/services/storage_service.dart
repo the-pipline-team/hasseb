@@ -75,6 +75,42 @@ class StorageService {
     return result;
   }
 
+  /// AUDIT 6 (R6-1, R6-2): SharedPreferences changes its in-memory copy
+  /// BEFORE the platform confirms a write or remove, and does not undo it
+  /// when the platform refuses or fails. Every read here (and the journal
+  /// check before a save) uses that copy. So after ANY failed write or
+  /// remove the copy is re-read from the platform at once ([_resync]):
+  /// a rejected expense, setting or rate is never readable, and a journal
+  /// the platform kept is seen again and finished before the next save.
+  ///
+  /// If that re-read fails too, nothing in memory can be trusted: [_unsure]
+  /// stays true, and every later read or write re-reads first and fails
+  /// (before changing anything) until a re-read works. Cached rates read as
+  /// empty meanwhile (they are only a cache).
+  bool _unsure = false;
+
+  Future<void> _resync() async {
+    try {
+      await _prefs.reload();
+      _unsure = false;
+    } catch (_) {
+      _unsure = true;
+    }
+  }
+
+  /// Throws [AppException] ([code]) if storage cannot be re-read after an
+  /// earlier failed write. A no-op in the normal case.
+  Future<void> _ensureTrusted(AppErrorCode code) async {
+    if (!_unsure) return;
+    await _resync();
+    if (_unsure) {
+      throw AppException(
+        code,
+        'Storage could not be re-read after a failed write',
+      );
+    }
+  }
+
   /// Opens device storage and finishes any interrupted multi-month write.
   ///
   /// Throws [AppException] with [AppErrorCode.storageRead] if storage cannot
@@ -118,6 +154,7 @@ class StorageService {
   /// - Unreadable settings → backup kept, [AppSettings.initial] returned with
   ///   a warning. The user will see onboarding again; expenses are untouched.
   Future<StorageResult<AppSettings>> loadSettings() async {
+    await _ensureTrusted(AppErrorCode.storageRead);
     const key = AppConstants.settingsKey;
     if (!_prefs.containsKey(key)) {
       return StorageResult(AppSettings.initial());
@@ -145,8 +182,15 @@ class StorageService {
   }
 
   /// Saves the settings. Throws [AppException] (storageWrite) on failure.
-  Future<void> saveSettings(AppSettings settings) =>
-      _writeString(AppConstants.settingsKey, jsonEncode(settings.toJson()));
+  /// Queued with the other writes, so it never runs while an earlier
+  /// failed write is still being re-read.
+  Future<void> saveSettings(AppSettings settings) {
+    final encoded = jsonEncode(settings.toJson());
+    return _serialized(() async {
+      await _ensureTrusted(AppErrorCode.storageWrite);
+      await _writeString(AppConstants.settingsKey, encoded);
+    });
+  }
 
   // ===========================================================================
   // Expenses
@@ -164,6 +208,7 @@ class StorageService {
   /// the others in the same month still load. If anything is skipped, the
   /// month's original text is backed up first.
   Future<StorageResult<List<Expense>>> loadMonth(String monthKey) async {
+    await _ensureTrusted(AppErrorCode.storageRead);
     _checkMonthKey(monthKey);
     if (!_prefs.containsKey(monthKey)) {
       return StorageResult(<Expense>[]);
@@ -235,6 +280,7 @@ class StorageService {
   /// data) is kept once and reported as a warning, so "reloading returns
   /// the original expense ID once" always holds.
   Future<StorageResult<List<Expense>>> loadAllExpenses() async {
+    await _ensureTrusted(AppErrorCode.storageRead);
     final all = <Expense>[];
     final warnings = <AppException>[];
     final seenIds = <String>{};
@@ -309,6 +355,8 @@ class StorageService {
   }
 
   Future<void> _saveMonthsNow(Map<String, List<Expense>> months) async {
+    // R6-1: the journal check below must see what the PLATFORM holds.
+    await _ensureTrusted(AppErrorCode.storageWrite);
     // A journal left by an earlier save that failed and could not be rolled
     // back is finished FIRST, so this save never runs on top of half-written
     // months and a later restart never replays an old journal over newer
@@ -425,6 +473,7 @@ class StorageService {
 
   Future<bool> _recoverPendingWriteNow() async {
     const key = AppConstants.pendingWriteKey;
+    await _ensureTrusted(AppErrorCode.storageWrite);
     if (!_prefs.containsKey(key)) return false;
 
     final journal = _validJournal();
@@ -505,6 +554,9 @@ class StorageService {
   Map<String, CurrencyRate> _ratesDecoded = const {};
 
   Map<String, CurrencyRate> _decodedRates() {
+    // R6-2: memory may hold a rate the platform refused; never offer it as
+    // an offline fallback. Re-read on the next cache write or load.
+    if (_unsure) return const {};
     final String? raw;
     try {
       raw = _prefs.getString(AppConstants.currencyCacheKey);
@@ -579,6 +631,7 @@ class StorageService {
     List<CurrencyRate> newRates,
     bool Function(CurrencyRate existing)? isReplaceable,
   ) async {
+    await _ensureTrusted(AppErrorCode.storageWrite);
     final rates = readCachedRates();
     var changed = false;
     for (final rate in newRates) {
@@ -604,8 +657,10 @@ class StorageService {
   /// Removes all cached rates.
   /// Queued like every other cache write (R5-4), so a write started before
   /// the clear can never bring rates back after it.
-  Future<void> clearCurrencyCache() =>
-      _serialized(() => _remove(AppConstants.currencyCacheKey));
+  Future<void> clearCurrencyCache() => _serialized(() async {
+    await _ensureTrusted(AppErrorCode.storageWrite);
+    await _remove(AppConstants.currencyCacheKey);
+  });
 
   // ===========================================================================
   // Private helpers
@@ -674,8 +729,11 @@ class StorageService {
         if (_rawString(existing) == raw) return existing;
       }
       final target = _prefs.containsKey(first) ? latest : first;
-      return await _prefs.setString(target, raw) ? target : null;
+      if (await _prefs.setString(target, raw)) return target;
+      await _resync(); // R6: memory must not claim a backup that failed
+      return null;
     } catch (_) {
+      await _resync();
       return null; // loading continues without a backup
     }
   }
@@ -689,6 +747,7 @@ class StorageService {
   /// damaged-data notice: backups can hold titles and notes of expenses the
   /// user later deleted (reviewer #4). Throws [AppException] (storageWrite).
   Future<void> clearBackups() => _serialized(() async {
+    await _ensureTrusted(AppErrorCode.storageWrite);
     for (final key in _prefs.getKeys().toList()) {
       if (key.startsWith(AppConstants.backupKeyPrefix)) await _remove(key);
     }
@@ -700,6 +759,7 @@ class StorageService {
     try {
       saved = await _prefs.setString(key, value);
     } catch (error, stackTrace) {
+      await _resync();
       throw AppException(
         AppErrorCode.storageWrite,
         'Could not save "$key"',
@@ -709,6 +769,7 @@ class StorageService {
     }
     // setString returns false when the platform refused the write.
     if (!saved) {
+      await _resync();
       throw AppException(AppErrorCode.storageWrite, 'Could not save "$key"');
     }
   }
@@ -719,6 +780,7 @@ class StorageService {
     try {
       removed = await _prefs.remove(key);
     } catch (error, stackTrace) {
+      await _resync();
       throw AppException(
         AppErrorCode.storageWrite,
         'Could not remove "$key"',
@@ -727,6 +789,7 @@ class StorageService {
       );
     }
     if (!removed) {
+      await _resync();
       throw AppException(AppErrorCode.storageWrite, 'Could not remove "$key"');
     }
   }
