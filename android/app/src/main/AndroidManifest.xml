@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- P2: needed in RELEASE builds for the exchange-rate API (Dio).
+         Debug/profile manifests already have it; release did not. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="hasseb"
         android:name="${applicationName}"
