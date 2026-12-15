@@ -6,15 +6,9 @@
 // providers are finished and tested now, without editing P1's files and
 // without guessing P1's exact provider types.
 //
-// CONNECTING P1 (one line each, in THIS file, done by P2 when P1-T3/T4 land):
-//   expenseSourceProvider  → return ref.watch(expensesProvider);
-//   settingsSourceProvider → return ref.watch(settingsProvider);
-// If P1 picks a synchronous Notifier instead of an AsyncNotifier, wrap the
-// value: `return AsyncData(ref.watch(expensesProvider));`.
-//
-// Until then both report a typed "not connected" error rather than loading
-// forever, so a screen wired too early shows an error, not a spinner.
-// Tests override them with `overrideWithValue(AsyncData(...))`.
+// CONNECTED (P1-T4/T5): the inputs are P1's expensesProvider and
+// settingsProvider. Tests may still override them with
+// `overrideWithValue(AsyncData(...))` to drive P2's providers directly.
 //
 // WHY AsyncValue: P1 loads from storage at startup (initialLoadProvider).
 // Loading and failure must reach the screens (audit 5); every P2 provider
@@ -24,19 +18,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/app_settings.dart';
 import '../models/expense.dart';
+import 'expenses_provider.dart';
+import 'settings_provider.dart';
 
 /// Every stored expense, any month. Source: P1's `expensesProvider`.
 final expenseSourceProvider = Provider<AsyncValue<List<Expense>>>(
-  (ref) => AsyncError(_notConnected('expensesProvider'), StackTrace.current),
+  (ref) => ref.watch(expensesProvider),
 );
 
 /// Budget, allowance day, onboarding. Source: P1's `settingsProvider`.
 final settingsSourceProvider = Provider<AsyncValue<AppSettings>>(
-  (ref) => AsyncError(_notConnected('settingsProvider'), StackTrace.current),
+  (ref) => ref.watch(settingsProvider),
 );
-
-StateError _notConnected(String name) =>
-    StateError('P2 source not connected to P1 $name yet');
 
 /// Combines two async inputs: the first error wins, then loading, then
 /// [combine] on both values. While P1 reloads with previous data, the old

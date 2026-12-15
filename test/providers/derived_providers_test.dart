@@ -8,17 +8,22 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hasseb/core/errors/app_exception.dart';
 import 'package:hasseb/enums/category.dart';
 import 'package:hasseb/enums/wallet.dart';
 import 'package:hasseb/logic/history_filter.dart';
 import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/models/expense.dart';
 import 'package:hasseb/providers/daily_limit_providers.dart';
+import 'package:hasseb/providers/expenses_provider.dart';
 import 'package:hasseb/providers/history_filter_provider.dart';
 import 'package:hasseb/providers/history_providers.dart';
 import 'package:hasseb/providers/p2_sources.dart';
+import 'package:hasseb/providers/settings_provider.dart';
 import 'package:hasseb/providers/statistics_providers.dart';
 import 'package:hasseb/providers/today_provider.dart';
+
+import '../support/failing_store.dart';
 
 /// Stands in for P1's providers: a value the test can replace.
 class Source<T> extends Notifier<AsyncValue<T>> {
@@ -61,6 +66,8 @@ AppSettings settings({double budget = 3100, int day = 1}) =>
     AppSettings(monthlyBudget: budget, allowanceDay: day, isOnboarded: true);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late DateTime now;
   late List<FakeTimer> timers;
   late NotifierProvider<Source<List<Expense>>, AsyncValue<List<Expense>>>
@@ -138,9 +145,20 @@ void main() {
   });
 
   group('loading and errors pass through (audit 5)', () {
-    test('not connected to P1 yet → typed error, never a zero budget', () {
+    test('real P1 providers, storage cannot be opened → typed error on '
+        'every screen, never a zero budget', () async {
+      final store = FailingStore()..failReads = true;
+      useStore(store);
       final bare = ProviderContainer.test(
         overrides: [clockProvider.overrideWithValue(() => now)],
+      );
+      await expectLater(
+        bare.read(expensesProvider.future),
+        throwsA(isA<AppException>()),
+      );
+      await expectLater(
+        bare.read(settingsProvider.future),
+        throwsA(isA<AppException>()),
       );
       for (final value in [
         bare.read(dailyLimitProvider),
@@ -148,7 +166,7 @@ void main() {
         bare.read(filteredExpensesProvider),
         bare.read(categoryTotalsProvider((2028, 3))),
       ]) {
-        expect(value.error, isA<StateError>());
+        expect(value.error, isA<AppException>());
       }
     });
 

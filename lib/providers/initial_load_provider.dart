@@ -24,6 +24,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/errors/app_exception.dart';
+import 'expenses_provider.dart';
 import 'settings_provider.dart';
 import 'storage_provider.dart';
 
@@ -52,11 +53,16 @@ class StartupNotifier extends AsyncNotifier<StartupState> {
     // Waits for the first successful settings read. selectAsync with a
     // constant: later settings CHANGES (theme, budget) do not rebuild
     // startup (no splash flash); a failed settings read does (Retry).
-    await ref.watch(settingsProvider.selectAsync((_) => true));
+    // Both load in parallel; startup fails if either does.
+    await Future.wait([
+      ref.watch(settingsProvider.selectAsync((_) => true)),
+      ref.watch(expensesProvider.selectAsync((_) => true)),
+    ]);
     return StartupState(
       warnings: List.unmodifiable([
         ...storage.recoveryWarnings,
         ...ref.read(settingsProvider.notifier).loadWarnings,
+        ...ref.read(expensesProvider.notifier).loadWarnings,
       ]),
     );
   }
@@ -68,6 +74,7 @@ class StartupNotifier extends AsyncNotifier<StartupState> {
     } else {
       // Storage is open: keep the SAME instance, read the data again.
       ref.invalidate(settingsProvider);
+      ref.invalidate(expensesProvider);
       ref.invalidateSelf();
     }
   }
@@ -79,6 +86,7 @@ class StartupNotifier extends AsyncNotifier<StartupState> {
     final storage = await ref.read(storageProvider.future);
     await storage.clearBackups();
     ref.read(settingsProvider.notifier).clearLoadWarnings();
+    ref.read(expensesProvider.notifier).clearLoadWarnings();
     if (ref.mounted) state = const AsyncData(StartupState());
   }
 }
