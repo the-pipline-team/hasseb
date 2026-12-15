@@ -156,11 +156,61 @@ final RegExp _lettersOnly = RegExp(r'^[\p{L}\s]+$', unicode: true);
 /// "lunch JPY 35" and "coffee 35 dhs" are all caught (review round 2).
 /// Tatweel (ـ, U+0640) is removed first: "ريـال" → "ريال".
 bool _mentionsForeignCurrency(String title) {
-  final lower = title.toLowerCase().replaceAll('ـ', '');
+  final cleaned = title.replaceAll('ـ', '');
+  final lower = cleaned.toLowerCase();
   if (_currencyStems.any(lower.contains)) return true;
-  final words = lower.split(RegExp(r'[^\p{L}]+', unicode: true));
-  return words.any(_currencyWords.contains);
+  // Split at non-letters AND where Arabic meets Latin, so an Arabic prefix
+  // glued to a code is its own word: "بالUSD" → "بال" + "USD" (audit R3-1).
+  final spaced = cleaned.replaceAllMapped(_scriptBoundary, (_) => ' ');
+  for (final word in spaced.split(_nonLetters)) {
+    if (word.isEmpty) continue;
+    final w = word.toLowerCase();
+    if (_currencyWords.contains(w)) return true;
+    if (_isForeignIsoCode(word)) return true;
+  }
+  return false;
 }
+
+/// Any ISO 4217 code except EGP. Codes that are also everyday English
+/// words ("try", "top", "pen") count only in capitals ("TRY").
+bool _isForeignIsoCode(String word) {
+  if (word.length != 3) return false;
+  final upper = word.toUpperCase();
+  if (upper == 'EGP' || !_isoCodes.contains(upper)) return false;
+  return word == upper || !_englishWordCodes.contains(word.toLowerCase());
+}
+
+final RegExp _scriptBoundary = RegExp(
+  r'(?<=[؀-ۿ])(?=[A-Za-z])|(?<=[A-Za-z])(?=[؀-ۿ])',
+);
+final RegExp _nonLetters = RegExp(r'[^\p{L}]+', unicode: true);
+
+/// Active ISO 4217 currency codes.
+const Set<String> _isoCodes = {
+  'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN', //
+  'BAM', 'BBD', 'BDT', 'BGN', 'BHD', 'BIF', 'BMD', 'BND', 'BOB', 'BOV', //
+  'BRL', 'BSD', 'BTN', 'BWP', 'BYN', 'BZD', 'CAD', 'CDF', 'CHE', 'CHF', //
+  'CHW', 'CLF', 'CLP', 'CNY', 'COP', 'COU', 'CRC', 'CUC', 'CUP', 'CVE', //
+  'CZK', 'DJF', 'DKK', 'DOP', 'DZD', 'EGP', 'ERN', 'ETB', 'EUR', 'FJD', //
+  'FKP', 'GBP', 'GEL', 'GHS', 'GIP', 'GMD', 'GNF', 'GTQ', 'GYD', 'HKD', //
+  'HNL', 'HTG', 'HUF', 'IDR', 'ILS', 'INR', 'IQD', 'IRR', 'ISK', 'JMD', //
+  'JOD', 'JPY', 'KES', 'KGS', 'KHR', 'KMF', 'KPW', 'KRW', 'KWD', 'KYD', //
+  'KZT', 'LAK', 'LBP', 'LKR', 'LRD', 'LSL', 'LYD', 'MAD', 'MDL', 'MGA', //
+  'MKD', 'MMK', 'MNT', 'MOP', 'MRU', 'MUR', 'MVR', 'MWK', 'MXN', 'MXV', //
+  'MYR', 'MZN', 'NAD', 'NGN', 'NIO', 'NOK', 'NPR', 'NZD', 'OMR', 'PAB', //
+  'PEN', 'PGK', 'PHP', 'PKR', 'PLN', 'PYG', 'QAR', 'RON', 'RSD', 'RUB', //
+  'RWF', 'SAR', 'SBD', 'SCR', 'SDG', 'SEK', 'SGD', 'SHP', 'SLE', 'SLL', //
+  'SOS', 'SRD', 'SSP', 'STN', 'SVC', 'SYP', 'SZL', 'THB', 'TJS', 'TMT', //
+  'TND', 'TOP', 'TRY', 'TTD', 'TWD', 'TZS', 'UAH', 'UGX', 'USD', 'USN', //
+  'UYI', 'UYU', 'UYW', 'UZS', 'VED', 'VES', 'VND', 'VUV', 'WST', 'XAF', //
+  'XAG', 'XAU', 'XCD', 'XDR', 'XOF', 'XPF', 'YER', 'ZAR', 'ZMW', 'ZWL', //
+};
+
+/// ISO codes that are also common words in lower case.
+const Set<String> _englishWordCodes = {
+  'all', 'bob', 'cop', 'cup', 'gel', 'mad', 'mop', 'pen', 'top', 'try', //
+  'sos', 'ron', 'nad', 'bam', 'php', 'ang', 'ils', 'cve', 'kes', 'lak', //
+};
 
 /// Matched anywhere inside a word ("dollars", "بالدولار", "dolar").
 const List<String> _currencyStems = [

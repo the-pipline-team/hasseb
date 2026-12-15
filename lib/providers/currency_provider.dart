@@ -19,8 +19,9 @@
 //
 // LIFECYCLE (review round 2): the family is autoDispose, so a closed form
 // drops its quote and a reopened form asks again. An open form re-asks
-// every [currencyPreviewMaxAgeProvider] (15 min) so a preview never stays
-// "live" for hours. P5 must still call quoteForSave() on SAVE and when the
+// [currencyPreviewMaxAgeProvider] (15 min) after each SUCCESSFUL lookup,
+// so a preview never stays "live" for hours; a failure is never retried in
+// the background (the user taps Retry). P5 must still call quoteForSave() on SAVE and when the
 // amount or currency changes (never reuse the preview value), and keep the
 // original snapshot on a title-only edit. P3: invalidate currencyProvider
 // on app resume.
@@ -77,15 +78,18 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   /// The foreign currency, for example `USD`.
   final String currencyCode;
 
+  /// Re-asks after the preview's max age. Armed only after a SUCCESSFUL
+  /// lookup (audit R3-3): a failure waits for the user's Retry.
+  Timer? _expiry;
+
   @override
-  Future<RateQuote> build() {
-    // Re-ask after the preview's max age while the form stays open.
-    final timer = Timer(
-      ref.watch(currencyPreviewMaxAgeProvider),
-      ref.invalidateSelf,
-    );
-    ref.onDispose(timer.cancel);
-    return ref.watch(currencyServiceProvider).getRate(currencyCode);
+  Future<RateQuote> build() async {
+    ref.onDispose(_cancelExpiry); // registered before any await
+    final quote = await ref
+        .watch(currencyServiceProvider)
+        .getRate(currencyCode);
+    _armExpiry();
+    return quote;
   }
 
   /// A fresh service decision for the moment a rate is frozen into an
@@ -93,24 +97,47 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   /// Prefers a valid cached quote over a live one dated ahead of the phone
   /// clock; if only such a live quote exists it comes back with
   /// `isAheadOfClock` and the form must ask the user to confirm.
-  /// Throws [AppException] like [CurrencyService.getRate]. Also updates the
-  /// preview.
+  ///
+  /// Throws [AppException] like [CurrencyService.getRate], nothing else.
+  ///
+  /// If the form closed (this provider was disposed) while the request was
+  /// open, the result is still RETURNED to the caller but not published as
+  /// preview state (audit R3-2). P5 must check that the form is still open
+  /// and that the selected currency and draft still match before saving.
   Future<RateQuote> quoteForSave() async {
-    final quote = await ref
-        .read(currencyServiceProvider)
-        .getRate(currencyCode, forSave: true);
-    state = AsyncData(quote);
+    final service = ref.read(currencyServiceProvider); // read before await
+    final quote = await service.getRate(currencyCode, forSave: true);
+    if (ref.mounted) {
+      state = AsyncData(quote);
+      _armExpiry();
+    }
     return quote;
   }
 
-  /// Asks again (live first, cached fallback). Keeps showing the previous
-  /// quote while loading, if there was one.
+  /// Asks again, cache-first like the first lookup: a valid quote under
+  /// 24 h old is used with no request, otherwise a live request, otherwise
+  /// the newest valid cached quote. Keeps showing the previous quote while
+  /// loading, if there was one. Failures are shown through `state`.
   Future<void> retry() async {
+    if (!ref.mounted) return;
     ref.invalidateSelf();
     try {
       await future;
     } on Object {
       // The failure is shown through `state` (AsyncError); nothing to throw.
     }
+  }
+
+  void _armExpiry() {
+    if (!ref.mounted) return;
+    _cancelExpiry();
+    _expiry = Timer(ref.read(currencyPreviewMaxAgeProvider), () {
+      if (ref.mounted) ref.invalidateSelf();
+    });
+  }
+
+  void _cancelExpiry() {
+    _expiry?.cancel();
+    _expiry = null;
   }
 }

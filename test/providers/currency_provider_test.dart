@@ -3,6 +3,7 @@
 // Owner: P2 — Logic and Networking (task P2-T4 / P2-T5)
 // currencyProvider: loading → data / error, retry, offline fallback.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -35,6 +36,9 @@ class SwitchableAdapter implements HttpClientAdapter {
   bool offline = false;
   int calls = 0;
 
+  /// When set, the next answers wait until it completes.
+  Completer<void>? gate;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -42,6 +46,7 @@ class SwitchableAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     calls++;
+    if (gate != null) await gate!.future;
     if (offline) {
       throw DioException(
         requestOptions: options,
@@ -266,5 +271,99 @@ void main() {
         expect(sub.read().hasValue, isTrue);
       },
     );
+  });
+
+  group('Review round 3', () {
+    test('R3-2: form closed during quoteForSave → result returned, no '
+        'UnmountedRefException', () async {
+      final (container, server) = await setUpContainer();
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      await container.read(currencyProvider('USD').future);
+      final notifier = container.read(currencyProvider('USD').notifier);
+      // The stored quote is fresh, so make the save decision need the
+      // network: clear the cache first.
+      await store.clearCurrencyCache();
+      server.gate = Completer<void>();
+      final saving = notifier.quoteForSave();
+      sub.close(); // the form closes while the request is open
+      await Future<void>.delayed(Duration.zero);
+      server.gate!.complete();
+      final quote = await saving;
+      expect(quote.rate.rate, closeTo(54.2564, 0.0001));
+    });
+
+    test(
+      'R3-2: delayed FAILURE after closing → AppException, nothing else',
+      () async {
+        final (container, server) = await setUpContainer();
+        final sub = container.listen(currencyProvider('USD'), (_, _) {});
+        await container.read(currencyProvider('USD').future);
+        final notifier = container.read(currencyProvider('USD').notifier);
+        await store.clearCurrencyCache();
+        server
+          ..gate = Completer<void>()
+          ..offline = true;
+        final saving = notifier.quoteForSave();
+        sub.close();
+        await Future<void>.delayed(Duration.zero);
+        server.gate!.complete();
+        await expectLater(saving, throwsA(isA<AppException>()));
+      },
+    );
+
+    test('R3-2: a newly opened form after the close works normally', () async {
+      final (container, server) = await setUpContainer();
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      await container.read(currencyProvider('USD').future);
+      final notifier = container.read(currencyProvider('USD').notifier);
+      await store.clearCurrencyCache();
+      server.gate = Completer<void>();
+      final saving = notifier.quoteForSave();
+      sub.close();
+      await Future<void>.delayed(Duration.zero);
+      server.gate!.complete();
+      await saving;
+      server.gate = null;
+      final again = container.listen(currencyProvider('EUR'), (_, _) {});
+      final eur = await container.read(currencyProvider('EUR').future);
+      expect(eur.rate.currencyCode, 'EUR');
+      again.close();
+    });
+
+    test(
+      'R3-3: offline failure is NOT re-asked by the timer; Retry is',
+      () async {
+        final (container, server) = await setUpContainer(
+          offline: true,
+          previewMaxAge: const Duration(milliseconds: 50),
+        );
+        final sub = container.listen(currencyProvider('USD'), (_, _) {});
+        await expectLater(
+          container.read(currencyProvider('USD').future),
+          throwsA(isA<AppException>()),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        expect(server.calls, 1, reason: '5 expiry intervals, still 1 request');
+        await container.read(currencyProvider('USD').notifier).retry();
+        expect(server.calls, 2, reason: 'one explicit retry = one request');
+        expect(sub.read().hasError, isTrue);
+      },
+    );
+
+    test('R3-3: after success the timer refreshes (cache-first, no extra '
+        'request while the stored quote is fresh)', () async {
+      final (container, server) = await setUpContainer(
+        previewMaxAge: const Duration(milliseconds: 50),
+      );
+      var builds = 0;
+      final sub = container.listen(currencyProvider('USD'), (_, next) {
+        if (next.hasValue && !next.isLoading) builds++;
+      });
+      await container.read(currencyProvider('USD').future);
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      expect(builds, greaterThanOrEqualTo(2), reason: 'refreshed');
+      expect(server.calls, 1, reason: 'refreshes used the fresh cache');
+      sub.close();
+    });
   });
 }

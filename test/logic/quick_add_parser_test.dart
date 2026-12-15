@@ -204,4 +204,29 @@ void main() {
       expect(parseQuickAdd(input)!.needsReview, isFalse, reason: input);
     }
   });
+
+  test('Review round 3: codes glued to Arabic and unsupported ISO codes', () {
+    for (final input in [
+      'قهوة بالـUSD ٣٥', '٣٥ قهوة بالـUSD', //
+      'lunch بالUSD 35', '35 lunch بالUSD', //
+      'coffee TRY 35', '35 coffee TRY', //
+      'lunch MXN 35', '35 lunch mxn', //
+      'coffee 35 BRL', 'كشري بالجنيه بالـEUR 35', //
+    ]) {
+      final result = parseQuickAdd(input);
+      expect(result, isNotNull, reason: input);
+      expect(result!.amount, 35, reason: input);
+      expect(result.isComplete, isFalse, reason: input);
+      expect(result.input, input, reason: input);
+    }
+  });
+
+  test('EGP and ordinary words stay eligible', () {
+    for (final input in [
+      '35 coffee EGP', 'coffee egp 35', 'drinks 35', 'dhal 35', //
+      'coffee cup 35', 'top up 35', 'pen 35', 'lunch 35',
+    ]) {
+      expect(parseQuickAdd(input)!.needsReview, isFalse, reason: input);
+    }
+  });
 }
