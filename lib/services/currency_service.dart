@@ -49,10 +49,21 @@ import 'storage_service.dart';
 /// within the 24 h window (no request), or because the request failed or
 /// returned an older quote, possibly days later. Show `rate.timestamp`.
 class RateQuote {
-  const RateQuote(this.rate, {required this.isCached});
+  const RateQuote(
+    this.rate, {
+    required this.isCached,
+    this.isAheadOfClock = false,
+  });
 
   final CurrencyRate rate;
   final bool isCached;
+
+  /// True when this LIVE quote is dated after the phone clock (within
+  /// [CurrencyService.networkClockSkew]): the phone clock is probably slow.
+  /// Audit decision #1: show it with its real timestamp and a clock
+  /// warning; before SAVING it, ask the user to confirm or retry.
+  /// Such a quote is never written to the cache.
+  final bool isAheadOfClock;
 }
 
 class CurrencyService {
@@ -142,7 +153,13 @@ class CurrencyService {
   /// 3. otherwise (offline, bad answer, or an older answer) the newest
   ///    valid cached quote. No valid quote → AppException(rateUnavailable).
   /// Screens show `rate.timestamp` so the user sees how old the rate is.
-  Future<RateQuote> getRate(String currencyCode) async {
+  ///
+  /// [forSave]: P5 passes true when it is about to freeze the rate into an
+  /// expense (save, or a change of amount or currency). Then a live quote
+  /// dated ahead of the phone clock is NOT preferred: a valid cached quote
+  /// is returned instead if there is one; otherwise the live quote comes
+  /// back with [RateQuote.isAheadOfClock] so the form asks to confirm.
+  Future<RateQuote> getRate(String currencyCode, {bool forSave = false}) async {
     final code = currencyCode.trim().toUpperCase();
     if (!supportedCodes.contains(code)) {
       // N6: the caller's text is not echoed back.
@@ -183,6 +200,17 @@ class CurrencyService {
     final after = _clock();
     final latest = _validCached(code, after);
 
+    // Revalidate the live quote at selection time (review round 2: the clock
+    // may have moved while the request was open). Beyond the skew limit →
+    // not usable at all.
+    if (live != null && live.timestamp.isAfter(after.add(networkClockSkew))) {
+      live = null;
+    }
+    final liveAhead = live != null && live.timestamp.isAfter(after);
+    if (forSave && liveAhead && latest != null) {
+      return RateQuote(latest, isCached: true);
+    }
+
     // 4. The newest timestamp wins. Equal timestamps: the live quote wins
     //    only if it is the same quote that is stored; otherwise the stored
     //    one wins, because P1's storage keeps it too (A6: what getRate
@@ -191,7 +219,7 @@ class CurrencyService {
         (latest == null ||
             live.timestamp.isAfter(latest.timestamp) ||
             live == latest)) {
-      return RateQuote(live, isCached: false);
+      return RateQuote(live, isCached: false, isAheadOfClock: liveAhead);
     }
     if (latest != null) return RateQuote(latest, isCached: true);
     throw AppException(
@@ -214,9 +242,13 @@ class CurrencyService {
   /// clock) is still returned live, but it is NOT stored: storage keeps the
   /// newest timestamp, so a future quote would replace a usable older rate
   /// and then be unusable offline until its time comes.
+  ///
+  /// The clock is read AFTER the response arrives (review round 2: reading it
+  /// before the await let a clock moved backward during the request store a
+  /// quote far in its future).
   Future<List<CurrencyRate>> _fetchAndCache() async {
+    final rates = await fetchRates();
     final now = _clock();
-    final rates = await _fetch(now);
     final storable = [
       for (final rate in rates)
         if (isValidQuote(rate, now)) rate,
@@ -233,9 +265,7 @@ class CurrencyService {
   /// Throws [AppException] with a network code on any failure.
   ///
   /// UI code should call [getRate] instead: this method skips the cache.
-  Future<List<CurrencyRate>> fetchRates() => _fetch(_clock());
-
-  Future<List<CurrencyRate>> _fetch(DateTime now) async {
+  Future<List<CurrencyRate>> fetchRates() async {
     final Response<String> response;
     try {
       // N5: absolute URL from a constant, so an injected Dio's baseUrl
@@ -291,7 +321,8 @@ class CurrencyService {
       // N6: no cause, because the FormatException carries the body.
       throw _malformed('Response is not valid JSON');
     }
-    return parseRates(json, now: now);
+    // The skew limit is checked against the clock NOW, after the response.
+    return parseRates(json, now: _clock());
   }
 
   /// Turns the API JSON into CurrencyRate objects.

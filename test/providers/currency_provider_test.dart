@@ -63,23 +63,31 @@ class SwitchableAdapter implements HttpClientAdapter {
 
 final testNow = DateTime.utc(2026, 12, 15, 12);
 
+late StorageService store;
+
 Future<(ProviderContainer, SwitchableAdapter)> setUpContainer({
   bool offline = false,
   List<CurrencyRate> cached = const [],
+  DateTime Function()? clock,
+  Duration previewMaxAge = const Duration(minutes: 15),
 }) async {
   SharedPreferences.setMockInitialValues({});
-  final storage = await StorageService.create();
-  await storage.cacheRates(cached);
+  store = await StorageService.create();
+  await store.cacheRates(cached);
   final server = SwitchableAdapter()..offline = offline;
   final container = ProviderContainer.test(
     overrides: [
       currencyServiceProvider.overrideWithValue(
-        CurrencyService(storage, adapter: server, clock: () => testNow),
+        CurrencyService(store, adapter: server, clock: clock ?? () => testNow),
       ),
+      currencyPreviewMaxAgeProvider.overrideWithValue(previewMaxAge),
     ],
   );
   return (container, server);
 }
+
+CurrencyRate usd(double rate, DateTime time) =>
+    CurrencyRate(currencyCode: 'USD', rate: rate, timestamp: time);
 
 void main() {
   test('online → loading, then a live USD quote with its API time', () async {
@@ -181,5 +189,82 @@ void main() {
   test('without an override → a clear error, not a silent fake', () {
     final container = ProviderContainer.test();
     expect(() => container.read(currencyServiceProvider), throwsA(anything));
+  });
+
+  group('Review round 2: quote lifecycle', () {
+    test('open form: after its max age the preview asks again and shows the '
+        'newer stored rate', () async {
+      var now = testNow;
+      final (container, _) = await setUpContainer(
+        clock: () => now,
+        previewMaxAge: const Duration(milliseconds: 50),
+      );
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      expect(
+        (await container.read(currencyProvider('USD').future)).rate.rate,
+        closeTo(54.2564, 0.0001),
+      );
+      // 48 h later another screen stored a newer USD quote of 51.
+      now = testNow.add(const Duration(hours: 48));
+      await store.cacheRates([usd(51, now.subtract(const Duration(hours: 1)))]);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      final quote = await container.read(currencyProvider('USD').future);
+      expect(quote.rate.rate, 51);
+      expect(quote.isCached, isTrue);
+      expect(sub.read().value!.rate.rate, 51);
+    });
+
+    test('reopened form (no listener in between) → asks again', () async {
+      var now = testNow;
+      final (container, _) = await setUpContainer(clock: () => now);
+      final first = container.listen(currencyProvider('USD'), (_, _) {});
+      await container.read(currencyProvider('USD').future);
+      first.close(); // form closed → autoDispose
+      await Future<void>.delayed(Duration.zero);
+      now = testNow.add(const Duration(hours: 48));
+      await store.cacheRates([usd(51, now.subtract(const Duration(hours: 1)))]);
+      final again = await container.read(currencyProvider('USD').future);
+      expect(again.rate.rate, 51);
+    });
+
+    test(
+      'quoteForSave: a fresh decision even while the preview is stale',
+      () async {
+        var now = testNow;
+        final (container, _) = await setUpContainer(clock: () => now);
+        final sub = container.listen(currencyProvider('USD'), (_, _) {});
+        await container.read(currencyProvider('USD').future);
+        now = testNow.add(const Duration(hours: 48));
+        await store.cacheRates([
+          usd(51, now.subtract(const Duration(hours: 1))),
+        ]);
+        // The preview still holds the old value (max age 15 min not reached)…
+        expect(sub.read().value!.rate.rate, closeTo(54.2564, 0.0001));
+        // …but saving asks the service again.
+        final forSave = await container
+            .read(currencyProvider('USD').notifier)
+            .quoteForSave();
+        expect(forSave.rate.rate, 51);
+        expect(sub.read().value!.rate.rate, 51, reason: 'preview updated');
+      },
+    );
+
+    test(
+      'offline after expiry: quoteForSave falls back to the valid cache',
+      () async {
+        var now = testNow;
+        final (container, server) = await setUpContainer(clock: () => now);
+        final sub = container.listen(currencyProvider('USD'), (_, _) {});
+        await container.read(currencyProvider('USD').future); // live, stored
+        now = testNow.add(const Duration(hours: 30)); // older than 24 h
+        server.offline = true;
+        final forSave = await container
+            .read(currencyProvider('USD').notifier)
+            .quoteForSave();
+        expect(forSave.isCached, isTrue);
+        expect(forSave.rate.rate, closeTo(54.2564, 0.0001));
+        expect(sub.read().hasValue, isTrue);
+      },
+    );
   });
 }

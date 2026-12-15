@@ -968,4 +968,93 @@ void main() {
       }
     });
   });
+
+  group('Review round 2: clock changes and saving', () {
+    final usable = usdAt(DateTime.utc(2026, 12, 1));
+
+    test('clock moved back 2 days during the request → the reply is '
+        'rejected, nothing stored, the 1 Dec rate is used', () async {
+      final store = await sharedStore([usable]);
+      var now = testNow; // 15 Dec noon
+      final gate = Completer<void>();
+      final currency = CurrencyService(
+        store,
+        adapter: FakeAdapter(json: realResponse(), gate: gate),
+        clock: () => now,
+      );
+      final pending = currency.getRate('USD');
+      await Future<void>.delayed(Duration.zero);
+      now = DateTime.utc(2026, 12, 13, 12); // clock moved backward
+      gate.complete();
+      final quote = await pending;
+      expect(quote.rate, usable);
+      expect(quote.isCached, isTrue);
+      expect(store.readCachedRate('USD'), usable, reason: 'nothing stored');
+      // And an immediate offline read still has the usable rate.
+      final offline = await CurrencyService(
+        store,
+        adapter: FakeAdapter(error: DioExceptionType.connectionError),
+        clock: () => now,
+      ).getRate('USD');
+      expect(offline.rate, usable);
+    });
+
+    test('clock moved back a little (reply still within skew) → shown live '
+        'with isAheadOfClock, not stored', () async {
+      final store = await sharedStore([usable]);
+      var now = testNow;
+      final gate = Completer<void>();
+      final currency = CurrencyService(
+        store,
+        adapter: FakeAdapter(json: realResponse(), gate: gate),
+        clock: () => now,
+      );
+      final pending = currency.getRate('USD');
+      await Future<void>.delayed(Duration.zero);
+      now = DateTime.utc(2026, 12, 14, 12); // fixture is ~12 h ahead now
+      gate.complete();
+      final quote = await pending;
+      expect(quote.isCached, isFalse);
+      expect(quote.isAheadOfClock, isTrue);
+      expect(store.readCachedRate('USD'), usable);
+    });
+
+    test('normal live quote → isAheadOfClock false', () async {
+      final quote = await serviceOn(
+        await sharedStore(),
+        FakeAdapter(json: realResponse()),
+      ).getRate('USD');
+      expect(quote.isAheadOfClock, isFalse);
+    });
+
+    test(
+      'forSave with a future live quote and a valid cache → the cache',
+      () async {
+        final store = await sharedStore([usable]);
+        final server = FakeAdapter(
+          json: responseAt(testNow.add(const Duration(hours: 1))),
+        );
+        final preview = await serviceOn(store, server).getRate('USD');
+        expect(preview.isAheadOfClock, isTrue, reason: 'preview shows it');
+        final forSave = await serviceOn(
+          store,
+          FakeAdapter(json: responseAt(testNow.add(const Duration(hours: 1)))),
+        ).getRate('USD', forSave: true);
+        expect(forSave.rate, usable);
+        expect(forSave.isCached, isTrue);
+      },
+    );
+
+    test(
+      'forSave with only a future live quote → live, flagged to confirm',
+      () async {
+        final forSave = await serviceOn(
+          await sharedStore(),
+          FakeAdapter(json: responseAt(testNow.add(const Duration(hours: 1)))),
+        ).getRate('USD', forSave: true);
+        expect(forSave.isCached, isFalse);
+        expect(forSave.isAheadOfClock, isTrue);
+      },
+    );
+  });
 }

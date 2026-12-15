@@ -151,20 +151,32 @@ final RegExp _anyLetter = RegExp(r'\p{L}', unicode: true);
 final RegExp _lettersOnly = RegExp(r'^[\p{L}\s]+$', unicode: true);
 
 /// Quick Add saves EGP only. Any sign of another currency → form, where P5
-/// can choose the currency and get a real rate.
-/// Matches anywhere in the word, so "dollars" and "بالدولار" are caught too.
+/// can choose the currency and get a real rate. Checked on the title (the
+/// line without the amount), so placement does not matter: "35 coffee dhs",
+/// "lunch JPY 35" and "coffee 35 dhs" are all caught (review round 2).
 /// Tatweel (ـ, U+0640) is removed first: "ريـال" → "ريال".
 bool _mentionsForeignCurrency(String title) {
-  final lower = title.toLowerCase().replaceAll('\u0640', '');
-  return _currencyWords.any(lower.contains);
+  final lower = title.toLowerCase().replaceAll('ـ', '');
+  if (_currencyStems.any(lower.contains)) return true;
+  final words = lower.split(RegExp(r'[^\p{L}]+', unicode: true));
+  return words.any(_currencyWords.contains);
 }
 
-const List<String> _currencyWords = [
-  'usd', 'eur', 'gbp', 'sar', 'aed', 'kwd', 'qar', 'cad', 'aud', 'chf', //
-  'dollar', 'euro', 'riyal', 'dirham', 'sterling', 'pound sterling', //
-  'buck', 'quid', //
-  'دولار', 'يورو', 'ريال', 'درهم', 'استرليني', 'دينار',
+/// Matched anywhere inside a word ("dollars", "بالدولار", "dolar").
+const List<String> _currencyStems = [
+  'dollar', 'dolar', 'doller', 'euro', 'riyal', 'riyals', 'dirham', 'derham',
+  'sterling', 'dinar', 'yen', 'yuan', 'rupee', 'lira', 'franc', 'buck', //
+  'دولار', 'يورو', 'ريال', 'درهم', 'استرليني', 'دينار', 'ليرة',
 ];
+
+/// Matched only as whole words, because they are short: ISO codes the app
+/// supports plus common ones it does not, and short local aliases.
+const Set<String> _currencyWords = {
+  'usd', 'eur', 'gbp', 'sar', 'aed', //
+  'jpy', 'cny', 'cad', 'aud', 'chf', 'kwd', 'qar', 'bhd', 'omr', 'jod', //
+  'inr', 'rub', 'sek', 'nok', 'dkk', 'nzd', 'hkd', 'sgd', 'zar', //
+  'dh', 'dhs', 'sr', 'rs', 'quid', 'usdt', //
+};
 
 /// Blocks typos like "lunch 350000000". P5's form allows anything valid.
 const double maxQuickAddAmount = 1000000;

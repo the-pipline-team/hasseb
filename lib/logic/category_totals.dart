@@ -10,6 +10,7 @@
 
 import '../enums/category.dart';
 import '../models/expense.dart';
+import 'unique_expenses.dart';
 
 /// Spending per category for one calendar month.
 class CategoryTotals {
@@ -70,20 +71,18 @@ class CategoryTotals {
   }
 }
 
-/// Totals for the calendar month [year]/[month] (local dates). An ID that
-/// appears twice is counted once.
+/// Totals for the calendar month [year]/[month] (local dates). Duplicate
+/// IDs: the first record wins, before the month filter (unique_expenses).
 CategoryTotals calculateCategoryTotals(
   List<Expense> expenses, {
   required int year,
   required int month,
 }) {
   final piastres = {for (final c in ExpenseCategory.values) c: 0};
-  final seen = <String>{};
   var count = 0;
-  for (final expense in expenses) {
+  for (final expense in uniqueById(expenses)) {
     final local = expense.date.toLocal();
     if (local.year != year || local.month != month) continue;
-    if (!seen.add(expense.id)) continue;
     piastres[expense.category] =
         piastres[expense.category]! + (expense.amountInEgp * 100).round();
     count++;

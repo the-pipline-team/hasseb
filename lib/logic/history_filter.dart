@@ -14,7 +14,8 @@
 //   digits and common Arabic letter variants (أ/إ/آ → ا, ة → ه, ى → ي).
 // - Changing the month, search or category goes back to page 1.
 // - Pages hold [historyPageSize] (30) items; "load more" adds a page.
-// - An ID that appears twice in the input is shown once.
+// - An ID that appears twice: the first record wins, before the month
+//   filter (unique_expenses.dart, the same rule as Home and Statistics).
 //
 // PURE DART: no Flutter or Riverpod imports.
 
@@ -22,6 +23,7 @@ import '../core/utils/date_cycle_utils.dart';
 import '../enums/category.dart';
 import '../models/expense.dart';
 import 'quick_add_parser.dart' show normalizeDigits;
+import 'unique_expenses.dart';
 
 /// Items per History page (TASKS.md: 30-item pagination).
 const int historyPageSize = 30;
@@ -129,10 +131,8 @@ class ExpensePage {
 /// Applies [filter] to [expenses] and returns the loaded pages.
 ExpensePage filterExpenses(List<Expense> expenses, HistoryFilter filter) {
   final needle = normalizeSearch(filter.query.trim());
-  final seen = <String>{};
   final matches = <Expense>[];
-  for (final expense in expenses) {
-    if (!seen.add(expense.id)) continue; // shown once
+  for (final expense in uniqueById(expenses)) {
     final local = expense.date.toLocal();
     if (local.year != filter.year || local.month != filter.month) continue;
     if (filter.category != null && expense.category != filter.category) {
@@ -154,10 +154,9 @@ ExpensePage filterExpenses(List<Expense> expenses, HistoryFilter filter) {
 /// Expenses dated on the local day of [today], newest first. Duplicated IDs
 /// are shown once. Used by Home's "today" list.
 List<Expense> todayExpenses(List<Expense> expenses, DateTime today) {
-  final seen = <String>{};
   final result = [
-    for (final expense in expenses)
-      if (isSameDay(expense.date, today) && seen.add(expense.id)) expense,
+    for (final expense in uniqueById(expenses))
+      if (isSameDay(expense.date, today)) expense,
   ]..sort(newestFirst);
   return List.unmodifiable(result);
 }

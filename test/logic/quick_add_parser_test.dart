@@ -181,4 +181,27 @@ void main() {
     final result = parseQuickAdd('قـهوة 35')!;
     expect(result.needsReview, isFalse);
   });
+
+  test('Review round 2: currency units caught wherever they are', () {
+    for (final input in [
+      '35 coffee dhs', 'coffee 35 dhs', 'coffee dhs 35', //
+      '35 lunch dolar', 'lunch dolar 35', //
+      'lunch JPY 35', '35 lunch jpy', 'jpy lunch 35', //
+      '35 قهوة ريـال', 'قهوة ريال 35', //
+      '35 lunch usd', 'usd lunch 35', //
+    ]) {
+      final result = parseQuickAdd(input);
+      expect(result, isNotNull, reason: input);
+      expect(result!.amount, 35, reason: input);
+      expect(result.isComplete, isFalse, reason: input);
+      expect(result.input, input, reason: input);
+    }
+  });
+
+  test('words that only contain a short code stay EGP', () {
+    // "rs" in "drinks", "dh" in "dhal", "sr" in "srv": whole words only.
+    for (final input in ['drinks 35', 'dhal 35', 'lunch 35']) {
+      expect(parseQuickAdd(input)!.needsReview, isFalse, reason: input);
+    }
+  });
 }

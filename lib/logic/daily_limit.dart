@@ -27,6 +27,7 @@
 
 import '../core/utils/date_cycle_utils.dart';
 import '../models/expense.dart';
+import 'unique_expenses.dart';
 
 /// The result shown on the Home card.
 class DailyLimit {
@@ -69,7 +70,8 @@ DailyLimit calculateDailyLimit({
   var todayPiastres = 0;
 
   final todayDate = dateOnly(today);
-  for (final expense in expenses) {
+  // One record per ID, before any filtering (same rule on every screen).
+  for (final expense in uniqueById(expenses)) {
     if (!isInCycle(expense.date, today, allowanceDay)) continue;
     final day = dateOnly(expense.date);
     if (day.isAfter(todayDate)) continue; // not spent yet

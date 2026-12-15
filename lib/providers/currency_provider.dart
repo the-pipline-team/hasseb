@@ -12,7 +12,18 @@
 //               cache time, never invented), isCached (live vs cached)
 //     error   → AsyncError with an AppException: unsupportedCurrency or
 //               rateUnavailable (offline and no valid cached rate)
-//     retry() → asks again; no automatic retries (the user taps Retry)
+//     retry() → asks again (cache-first: a valid quote under 24 h old is
+//               used with no request, else live, else the newest valid
+//               cached quote); no automatic retries (the user taps Retry)
+//     quoteForSave() → a FRESH decision for freezing a rate into an expense
+//
+// LIFECYCLE (review round 2): the family is autoDispose, so a closed form
+// drops its quote and a reopened form asks again. An open form re-asks
+// every [currencyPreviewMaxAgeProvider] (15 min) so a preview never stays
+// "live" for hours. P5 must still call quoteForSave() on SAVE and when the
+// amount or currency changes (never reuse the preview value), and keep the
+// original snapshot on a title-only edit. P3: invalidate currencyProvider
+// on app resume.
 //
 // RULES
 // - Only foreign codes in CurrencyService.supportedCodes. EGP never comes
@@ -33,6 +44,8 @@
 //   (ref) => CurrencyService(ref.watch(storageProvider))
 // and the override is no longer needed.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/currency_service.dart';
@@ -44,8 +57,14 @@ final currencyServiceProvider = Provider<CurrencyService>(
   ),
 );
 
-final currencyProvider =
-    AsyncNotifierProvider.family<CurrencyNotifier, RateQuote, String>(
+/// How long an open form may show a preview before it is asked again.
+/// Overridable in tests.
+final currencyPreviewMaxAgeProvider = Provider<Duration>(
+  (ref) => const Duration(minutes: 15),
+);
+
+final currencyProvider = AsyncNotifierProvider.autoDispose
+    .family<CurrencyNotifier, RateQuote, String>(
       CurrencyNotifier.new,
       // The user decides when to try again (Retry button); a failing rate
       // request is not repeated in the background.
@@ -59,8 +78,30 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   final String currencyCode;
 
   @override
-  Future<RateQuote> build() =>
-      ref.watch(currencyServiceProvider).getRate(currencyCode);
+  Future<RateQuote> build() {
+    // Re-ask after the preview's max age while the form stays open.
+    final timer = Timer(
+      ref.watch(currencyPreviewMaxAgeProvider),
+      ref.invalidateSelf,
+    );
+    ref.onDispose(timer.cancel);
+    return ref.watch(currencyServiceProvider).getRate(currencyCode);
+  }
+
+  /// A fresh service decision for the moment a rate is frozen into an
+  /// expense (save, amount or currency change). Never reuses the preview.
+  /// Prefers a valid cached quote over a live one dated ahead of the phone
+  /// clock; if only such a live quote exists it comes back with
+  /// `isAheadOfClock` and the form must ask the user to confirm.
+  /// Throws [AppException] like [CurrencyService.getRate]. Also updates the
+  /// preview.
+  Future<RateQuote> quoteForSave() async {
+    final quote = await ref
+        .read(currencyServiceProvider)
+        .getRate(currencyCode, forSave: true);
+    state = AsyncData(quote);
+    return quote;
+  }
 
   /// Asks again (live first, cached fallback). Keeps showing the previous
   /// quote while loading, if there was one.
