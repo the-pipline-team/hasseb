@@ -128,6 +128,12 @@ class StorageService {
       );
     }
     final service = StorageService(prefs);
+    // R7-1: getInstance() returns the SAME in-memory copy on a Retry in
+    // this process, and an earlier failed start may have left it wrong
+    // (e.g. a journal removal the platform refused). Re-read the platform
+    // before recovery; if that fails, startup fails (Retry) and nothing
+    // is written.
+    service._unsure = true;
     try {
       await service.recoverPendingWrite();
     } on AppException catch (error, stackTrace) {
@@ -595,7 +601,25 @@ class StorageService {
     return Map.unmodifiable(rates);
   }
 
+  /// The CONFIRMED cached rate for [currencyCode], or `null` (R7-2, R7-3).
+  /// Use this for every decision (CurrencyService.getRate).
+  ///
+  /// - Waits behind queued writes, so a rate write still waiting for the
+  ///   platform is never returned as stored: it is read only once the
+  ///   platform accepted it (or after the re-read that follows a refusal).
+  /// - If storage was left "unsure" by a failed write, re-reads it first,
+  ///   so a healed store gives its real rates back without another screen
+  ///   having to load something. Still unreadable → `null` (never throws:
+  ///   the cache is optional).
+  Future<CurrencyRate?> loadCachedRate(String currencyCode) =>
+      _serialized(() async {
+        if (_unsure) await _resync();
+        return readCachedRate(currencyCode);
+      });
+
   /// The cached rate for [currencyCode], or `null` if there is none.
+  /// Synchronous view of memory, for display only: it can show a write the
+  /// platform has not confirmed yet. Decisions use [loadCachedRate].
   /// The returned rate always carries its real timestamp, so the UI can show
   /// "rate from 1 Mar 2028, 09:00" when offline.
   CurrencyRate? readCachedRate(String currencyCode) =>

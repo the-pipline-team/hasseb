@@ -9,6 +9,10 @@
 // or throws, and "restart" by opening a NEW SharedPreferences from the same
 // platform store (never by copying the old in-memory values).
 
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hasseb/core/constants/app_constants.dart';
 import 'package:hasseb/core/errors/app_exception.dart';
@@ -17,6 +21,7 @@ import 'package:hasseb/enums/wallet.dart';
 import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/models/currency_rate.dart';
 import 'package:hasseb/models/expense.dart';
+import 'package:hasseb/services/currency_service.dart';
 import 'package:hasseb/services/storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -38,6 +43,11 @@ class FailingStore extends SharedPreferencesStorePlatform {
   final Set<String> throwRemove = {};
   bool refuseAllWrites = false;
   bool failReads = false; // getAll throws (reload fails)
+  /// A refused remove also makes the re-read that follows it fail.
+  bool failReadsWhenRemoveRefused = false;
+
+  /// setValue for these keys waits for the completer (a slow platform).
+  final Map<String, Completer<void>> gates = {};
 
   static String _app(String key) => key.substring('flutter.'.length);
 
@@ -48,10 +58,13 @@ class FailingStore extends SharedPreferencesStorePlatform {
     throwRemove.clear();
     refuseAllWrites = false;
     failReads = false;
+    failReadsWhenRemoveRefused = false;
   }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
+    final gate = gates[_app(key)];
+    if (gate != null) await gate.future;
     if (throwSet.contains(_app(key))) throw StateError('disk error');
     if (refuseAllWrites || refuseSet.contains(_app(key))) return false;
     return _disk.setValue(valueType, key, value);
@@ -60,7 +73,10 @@ class FailingStore extends SharedPreferencesStorePlatform {
   @override
   Future<bool> remove(String key) async {
     if (throwRemove.contains(_app(key))) throw StateError('disk error');
-    if (refuseAllWrites || refuseRemove.contains(_app(key))) return false;
+    if (refuseAllWrites || refuseRemove.contains(_app(key))) {
+      if (failReadsWhenRemoveRefused) failReads = true;
+      return false;
+    }
     return _disk.remove(key);
   }
 
@@ -94,6 +110,38 @@ Future<StorageService> open() {
   SharedPreferencesStorePlatform.instance = store;
   return StorageService.create();
 }
+
+/// Startup Retry in the SAME process: the SharedPreferences singleton (and
+/// its in-memory copy) is kept, unlike [open].
+Future<StorageService> retry() => StorageService.create();
+
+/// No network: every request fails like a phone in airplane mode.
+class OfflineAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => throw DioException(
+    requestOptions: options,
+    type: DioExceptionType.connectionError,
+  );
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Noon UTC, 2 March 2028: USD quotes from that day are fresh.
+final noon = DateTime.utc(2028, 3, 2, 12);
+
+CurrencyService offlineCurrency(StorageService s) =>
+    CurrencyService(s, adapter: OfflineAdapter(), clock: () => noon);
+
+CurrencyRate usdAt(double rate, int hour) => CurrencyRate(
+  currencyCode: 'USD',
+  rate: rate,
+  timestamp: DateTime.utc(2028, 3, 2, hour),
+);
 
 Expense expense(String id, DateTime date) => Expense.egp(
   id: id,
@@ -349,5 +397,125 @@ void main() {
       expect(await ids(s), ['exp-1']);
       expect(s.readCachedRate('USD')!.rate, 50);
     });
+  });
+
+  group('R7-1: startup Retry in the same process', () {
+    test('a refused journal removal at startup is seen again by Retry; the '
+        'later save survives two cold restarts', () async {
+      var s = await open();
+      await s.saveMonth(march, [expense('a', DateTime(2028, 3, 1))]);
+      store.refuseRemove.add(journal);
+      await s.saveMonths({
+        march: [expense('a', DateTime(2028, 3, 1))],
+        february: [expense('b', DateTime(2028, 2, 10))],
+      });
+      expect(await store.stored(journal), isNotNull);
+
+      // Cold start: recovery replays the journal, its removal is refused
+      // and the re-read after it fails → startup Retry screen.
+      store.failReadsWhenRemoveRefused = true;
+      await expectLater(
+        open(),
+        throwsA(
+          isA<AppException>().having(
+            (e) => e.code,
+            'code',
+            AppErrorCode.storageRead,
+          ),
+        ),
+      );
+
+      store.heal();
+      s = await retry(); // same SharedPreferences instance
+      expect(await store.stored(journal), isNull);
+      await s.saveMonth(march, [
+        expense('a', DateTime(2028, 3, 1)),
+        expense('new', DateTime(2028, 3, 3)),
+      ]);
+      expect(await ids(s), ['a', 'b', 'new']);
+      for (var restart = 0; restart < 2; restart++) {
+        s = await open();
+        expect(await ids(s), ['a', 'b', 'new']);
+      }
+    });
+
+    test('Retry while storage still cannot be read fails again, writes '
+        'nothing', () async {
+      final s = await open();
+      store.refuseRemove.add(journal);
+      await s.saveMonths({
+        march: [expense('a', DateTime(2028, 3, 1))],
+        february: [expense('b', DateTime(2028, 2, 10))],
+      });
+      store.failReads = true;
+      await expectLater(retry(), throwsA(isA<AppException>()));
+      store.heal();
+      expect(await ids(await retry()), ['a', 'b']);
+      expect(await store.stored(journal), isNull);
+    });
+  });
+
+  group('R7-2: offline lookup recovers once storage heals', () {
+    test('failed unrelated write + failed re-read, then healed → the next '
+        'offline lookup returns the saved USD 50', () async {
+      final s = await open();
+      await s.cacheRate(usdAt(50, 1));
+      store.refuseSet.add(march);
+      store.failReads = true;
+      await expectLater(
+        s.saveMonth(march, [expense('x', DateTime(2028, 3, 1))]),
+        throwsA(isA<AppException>()),
+      );
+      final currency = offlineCurrency(s);
+
+      // Still unreadable: no unconfirmed value, a clean typed error.
+      await expectLater(
+        currency.getRate('USD'),
+        throwsA(
+          isA<AppException>().having(
+            (e) => e.code,
+            'code',
+            AppErrorCode.rateUnavailable,
+          ),
+        ),
+      );
+
+      store.heal(); // no other screen loads anything
+      final quote = await currency.getRate('USD');
+      expect((quote.rate.rate, quote.isCached), (50.0, true));
+    });
+  });
+
+  group('R7-3: a rate write the platform has not confirmed is never '
+      'returned as cached', () {
+    for (final outcome in ['refused', 'throws', 'accepted']) {
+      test(
+        'save-time lookup during a slow USD 55 write that is $outcome',
+        () async {
+          final s = await open();
+          await s.cacheRate(usdAt(50, 1));
+          final currency = offlineCurrency(s);
+
+          final gate = store.gates[rates] = Completer<void>();
+          final write = s.cacheRate(usdAt(55, 6));
+          final lookup = currency.getRate('USD', forSave: true);
+          await Future<void>.delayed(Duration.zero);
+
+          if (outcome == 'refused') store.refuseSet.add(rates);
+          if (outcome == 'throws') store.throwSet.add(rates);
+          gate.complete();
+          if (outcome == 'accepted') {
+            await write;
+          } else {
+            await expectLater(write, throwsA(isA<AppException>()));
+          }
+
+          final quote = await lookup;
+          expect(quote.isCached, isTrue);
+          expect(quote.rate.rate, outcome == 'accepted' ? 55 : 50);
+          expect((await open()).readCachedRate('USD')!.rate, quote.rate.rate);
+        },
+      );
+    }
   });
 }

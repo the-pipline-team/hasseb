@@ -193,8 +193,13 @@ class CurrencyService {
 
     // 1. A valid cached quote from today's update is already the newest
     //    rate. Fresh only if 0 ≤ age < 24 h (N3). One clock reading.
+    //    Only CONFIRMED storage (R7-2, R7-3, StorageService.loadCachedRate);
+    //    the clock is read after that wait.
+    final stored = await _storage.loadCachedRate(code);
     final before = _clock();
-    final cached = _validCached(code, before);
+    final cached = stored != null && isValidQuote(stored, before)
+        ? stored
+        : null;
     if (cached != null) {
       final age = before.difference(cached.timestamp);
       if (!age.isNegative && age < freshFor) {
@@ -246,8 +251,11 @@ class CurrencyService {
     // 3. N1: read the cache AGAIN, with ONE new clock reading for the whole
     //    decision. Another request may have saved a newer quote while we
     //    waited, or Settings may have cleared it.
+    //    The stored read waits for queued cache writes (R7-3), so the clock
+    //    is read after it.
+    final again = await _storage.loadCachedRate(code);
     final after = _clock();
-    final latest = _validCached(code, after);
+    final latest = again != null && isValidQuote(again, after) ? again : null;
 
     // Revalidate the live quote at selection time (review round 2: the clock
     // may have moved while the request was open). Beyond the skew limit →
@@ -294,12 +302,6 @@ class CurrencyService {
   Future<void> clearCache() async {
     _sessionLive.clear();
     await _storage.clearCurrencyCache();
-  }
-
-  /// The cached quote for [code] if it passes [isValidQuote] at [now].
-  CurrencyRate? _validCached(String code, DateTime now) {
-    final quote = _storage.readCachedRate(code);
-    return quote != null && isValidQuote(quote, now) ? quote : null;
   }
 
   /// One request plus one cache write, shared by overlapping callers (N2).
