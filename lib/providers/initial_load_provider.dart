@@ -24,6 +24,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/errors/app_exception.dart';
+import 'settings_provider.dart';
 import 'storage_provider.dart';
 
 /// What startup found. Data itself lives in the expense and settings
@@ -48,7 +49,16 @@ class StartupNotifier extends AsyncNotifier<StartupState> {
   @override
   Future<StartupState> build() async {
     final storage = await ref.watch(storageProvider.future);
-    return StartupState(warnings: List.unmodifiable(storage.recoveryWarnings));
+    // Waits for the first successful settings read. selectAsync with a
+    // constant: later settings CHANGES (theme, budget) do not rebuild
+    // startup (no splash flash); a failed settings read does (Retry).
+    await ref.watch(settingsProvider.selectAsync((_) => true));
+    return StartupState(
+      warnings: List.unmodifiable([
+        ...storage.recoveryWarnings,
+        ...ref.read(settingsProvider.notifier).loadWarnings,
+      ]),
+    );
   }
 
   /// The startup screen's Retry button.
@@ -56,7 +66,9 @@ class StartupNotifier extends AsyncNotifier<StartupState> {
     if (ref.read(storageProvider).hasError) {
       ref.invalidate(storageProvider); // opening storage failed: open again
     } else {
-      ref.invalidateSelf(); // storage is open: keep it, load again
+      // Storage is open: keep the SAME instance, read the data again.
+      ref.invalidate(settingsProvider);
+      ref.invalidateSelf();
     }
   }
 
@@ -66,6 +78,7 @@ class StartupNotifier extends AsyncNotifier<StartupState> {
   Future<void> acknowledgeWarnings() async {
     final storage = await ref.read(storageProvider.future);
     await storage.clearBackups();
+    ref.read(settingsProvider.notifier).clearLoadWarnings();
     if (ref.mounted) state = const AsyncData(StartupState());
   }
 }

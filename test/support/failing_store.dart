@@ -18,6 +18,7 @@ class FailingStore extends SharedPreferencesStorePlatform {
 
   final Set<String> refuseSet = {}; // setValue returns false
   final Set<String> throwSet = {}; // setValue throws
+  final Set<String> persistThenThrow = {}; // saved on disk, then throws
   final Set<String> refuseRemove = {};
   final Set<String> throwRemove = {};
   bool refuseAllWrites = false;
@@ -34,6 +35,7 @@ class FailingStore extends SharedPreferencesStorePlatform {
   void heal() {
     refuseSet.clear();
     throwSet.clear();
+    persistThenThrow.clear();
     refuseRemove.clear();
     throwRemove.clear();
     refuseAllWrites = false;
@@ -46,6 +48,10 @@ class FailingStore extends SharedPreferencesStorePlatform {
     final gate = gates[_app(key)];
     if (gate != null) await gate.future;
     if (throwSet.contains(_app(key))) throw StateError('disk error');
+    if (persistThenThrow.contains(_app(key))) {
+      await _disk.setValue(valueType, key, value);
+      throw StateError('disk error after write');
+    }
     if (refuseAllWrites || refuseSet.contains(_app(key))) return false;
     return _disk.setValue(valueType, key, value);
   }
