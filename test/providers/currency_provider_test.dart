@@ -389,4 +389,109 @@ void main() {
     expect(sub.read().hasValue, isTrue);
     expect(sub.read().hasError, isFalse);
   });
+
+  group('audit 8/9 R8-1: an earlier preview never replaces a newer quote', () {
+    // API time of the recorded response: 2026-12-15 00:02:31 UTC.
+    final olderThanLive = DateTime.utc(2026, 12, 15);
+
+    Future<
+      (
+        ProviderContainer,
+        SwitchableAdapter,
+        ProviderSubscription<AsyncValue<RateQuote>>,
+      )
+    >
+    pausedPreview() async {
+      final (container, server) = await setUpContainer();
+      server.gate = Completer<void>();
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      for (var i = 0; i < 100 && server.calls == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      expect(server.calls, 1, reason: 'preview request is open');
+      return (container, server, sub);
+    }
+
+    test('delayed success: state keeps the save quote', () async {
+      final (container, server, sub) = await pausedPreview();
+      await store.cacheRates([usd(50, olderThanLive)]);
+      final saved = await container
+          .read(currencyProvider('USD').notifier)
+          .quoteForSave();
+      expect(saved.rate.rate, 50);
+      server.gate!.complete();
+      final shown = await container.read(currencyProvider('USD').future);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(shown.rate.rate, 50);
+      expect(sub.read().requireValue.rate.rate, 50);
+      sub.close();
+    });
+
+    test('delayed failure: state keeps the save quote', () async {
+      final (container, server, sub) = await pausedPreview();
+      server.offline = true;
+      await store.cacheRates([usd(50, olderThanLive)]);
+      final saved = await container
+          .read(currencyProvider('USD').notifier)
+          .quoteForSave();
+      server.gate!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(sub.read().hasError, isFalse);
+      expect(sub.read().requireValue, same(saved));
+      sub.close();
+    });
+
+    test(
+      'save quote fails while the preview is open: the error stays',
+      () async {
+        final (container, server, sub) = await pausedPreview();
+        server.offline = true;
+        final notifier = container.read(currencyProvider('USD').notifier);
+        final failed = expectLater(
+          notifier.quoteForSave(),
+          throwsA(isA<AppException>()),
+        );
+        await Future<void>.delayed(Duration.zero);
+        server.gate!.complete();
+        await failed;
+        final callsAtFailure = server.calls;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(sub.read().hasError, isTrue);
+        expect(
+          server.calls,
+          callsAtFailure,
+          reason: 'no request after the failure',
+        );
+        sub.close();
+      },
+    );
+
+    test('form closed while both are open: save quote returned, nothing '
+        'published, no error', () async {
+      final (container, server, sub) = await pausedPreview();
+      await store.cacheRates([usd(50, olderThanLive)]);
+      final pending = container
+          .read(currencyProvider('USD').notifier)
+          .quoteForSave();
+      sub.close();
+      await Future<void>.delayed(Duration.zero);
+      server.gate!.complete();
+      expect((await pending).rate.rate, 50);
+    });
+
+    test('intentional refresh after a save quote shows the newest '
+        'decision', () async {
+      final (container, server, sub) = await pausedPreview();
+      await store.cacheRates([usd(50, olderThanLive)]);
+      final notifier = container.read(currencyProvider('USD').notifier);
+      await notifier.quoteForSave();
+      server.gate!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await store.clearCurrencyCache();
+      server.gate = null;
+      await notifier.retry();
+      expect(sub.read().requireValue.rate.rate, closeTo(54.2564, 0.001));
+      sub.close();
+    });
+  });
 }

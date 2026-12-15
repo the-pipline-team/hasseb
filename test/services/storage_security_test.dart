@@ -371,8 +371,23 @@ void main() {
       expect(await raw(journalKey), isNotNull, reason: 'kept for recovery');
 
       prefs.failing.clear();
-      await storage.saveMonth(march, [dinner]);
+      // Audit 9 R9-2: finishing the journal changes March and February, so
+      // a save planned before it is refused (nothing of it written) and
+      // the caller reads again; the journal is finished meanwhile.
+      await expectLater(
+        storage.saveMonth(march, [dinner]),
+        throwsA(
+          isA<AppException>().having(
+            (e) => e.code,
+            'code',
+            AppErrorCode.storageWrite,
+          ),
+        ),
+      );
       expect(await raw(journalKey), isNull);
+      expect(await raw(march), isNull, reason: 'stale plan not written');
+      // Planned again on what is stored now: saved.
+      await storage.saveMonth(march, [dinner]);
       // Restart replays nothing now.
       expect(await storage.recoverPendingWrite(), isFalse);
       final all = (await storage.loadAllExpenses()).value;

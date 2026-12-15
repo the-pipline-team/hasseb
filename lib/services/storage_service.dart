@@ -204,6 +204,10 @@ class StorageService {
 
   /// All month keys that currently hold expenses, oldest first,
   /// e.g. `[expenses_2028_02, expenses_2028_03]`.
+  ///
+  /// Reads the in-memory copy as it is NOW, with no trust check: after a
+  /// failed write it can miss a month the platform still holds (audit 9
+  /// R9-1). To load expenses, use [loadExpenseMonths].
   List<String> storedMonthKeys() =>
       _prefs.getKeys().where(AppConstants.expensesKeyPattern.hasMatch).toList()
         ..sort();
@@ -321,6 +325,46 @@ class StorageService {
     return StorageResult(all, warnings);
   }
 
+  /// Loads every stored month as month key → records, from a state that
+  /// is known to match the platform (audit 9 R9-1, R9-2). In the write
+  /// queue, before anything is listed:
+  ///   1. if an earlier write failed, storage is re-read from the platform;
+  ///   2. a journal left by a save whose rollback failed is finished.
+  /// Only then are the month keys listed and read, so a month hidden by a
+  /// rejected removal, or half of an interrupted move, is never returned
+  /// as the truth.
+  ///
+  /// Throws [AppException] (storageRead) if either step fails; nothing is
+  /// returned then, and the caller must not plan changes. Warnings are the
+  /// per-month ones of [loadMonth] plus any recovery warning added now.
+  /// Months are returned exactly as stored (oldest first); an ID in two
+  /// months is the caller's to resolve.
+  Future<StorageResult<Map<String, List<Expense>>>> loadExpenseMonths() =>
+      _serialized(() async {
+        await _ensureTrusted(AppErrorCode.storageRead);
+        final recoveryBefore = _recovery.length;
+        if (_prefs.containsKey(AppConstants.pendingWriteKey)) {
+          try {
+            await _recoverPendingWriteNow();
+          } on AppException catch (error, stackTrace) {
+            throw AppException(
+              AppErrorCode.storageRead,
+              'Could not finish an interrupted save',
+              cause: error,
+              stackTrace: stackTrace,
+            );
+          }
+        }
+        final months = <String, List<Expense>>{};
+        final warnings = <AppException>[..._recovery.skip(recoveryBefore)];
+        for (final key in storedMonthKeys()) {
+          final month = await loadMonth(key);
+          warnings.addAll(month.warnings);
+          months[key] = month.value;
+        }
+        return StorageResult(months, warnings);
+      });
+
   /// Replaces the full contents of ONE month.
   ///
   /// Pass the complete list for that month (not just the new expense).
@@ -368,7 +412,21 @@ class StorageService {
     // months and a later restart never replays an old journal over newer
     // data (reviewer #1).
     if (_prefs.containsKey(AppConstants.pendingWriteKey)) {
+      // AUDIT 9 R9-2 (safety net): the caller planned this save from what
+      // it last read. If finishing the journal CHANGED any month, that
+      // plan is stale and writing it could overwrite the recovered rows,
+      // so the save is refused (nothing of it written); the caller must
+      // read again. A journal that matches disk (commit point, R5-2)
+      // changes nothing and the save goes on.
+      final before = _rawMonths();
       await _recoverPendingWriteNow();
+      if (!_sameRaw(before, _rawMonths())) {
+        throw const AppException(
+          AppErrorCode.storageWrite,
+          'An interrupted save was finished first; read the months again '
+          'before saving',
+        );
+      }
     }
 
     // Convert to plain JSON once; the same data goes to journal and months.
@@ -454,6 +512,15 @@ class StorageService {
       // Keep whatever journal is there.
     }
   }
+
+  /// Every stored month as its raw text (for [_saveMonthsNow]'s check).
+  Map<String, String?> _rawMonths() => {
+    for (final key in storedMonthKeys()) key: _rawString(key),
+  };
+
+  static bool _sameRaw(Map<String, String?> a, Map<String, String?> b) =>
+      a.length == b.length &&
+      a.entries.every((e) => b.containsKey(e.key) && b[e.key] == e.value);
 
   /// The stored text of [key], or `null` if it is missing. A non-string
   /// value (corruption) is kept as its text.

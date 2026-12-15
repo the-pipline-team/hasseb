@@ -97,14 +97,36 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   /// newest, so a slow older one never replaces newer state (audit R4-2).
   int _generation = 0;
 
+  /// The newest lookup (of generation [_generation]), so an older [build]
+  /// can hand over to it.
+  Future<RateQuote>? _newest;
+
   @override
   Future<RateQuote> build() async {
     ref.onDispose(_cancelExpiry); // registered before any await
     final generation = ++_generation;
-    final quote = await ref
-        .watch(currencyServiceProvider)
-        .getRate(currencyCode);
-    if (generation == _generation) _armExpiry();
+    final lookup = ref.watch(currencyServiceProvider).getRate(currencyCode);
+    _newest = lookup;
+    final quote = await lookup;
+    if (generation == _generation) {
+      _armExpiry();
+      return quote;
+    }
+    // AUDIT 8/9 R8-1: a newer lookup (quoteForSave) started while this one
+    // was open. Riverpod publishes whatever build() returns, so returning
+    // this older quote would replace the save decision on screen. Return
+    // the newest lookup's outcome instead (its quote, or its error), so
+    // the preview always shows the rate the form was given.
+    return _newestOutcome();
+  }
+
+  Future<RateQuote> _newestOutcome() async {
+    var generation = _generation;
+    var quote = await _newest!;
+    while (generation != _generation) {
+      generation = _generation;
+      quote = await _newest!;
+    }
     return quote;
   }
 
@@ -129,8 +151,10 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
     final service = ref.read(currencyServiceProvider); // read before await
     _cancelExpiry();
     final generation = ++_generation;
+    final lookup = service.getRate(currencyCode, forSave: true);
+    _newest = lookup;
     try {
-      final quote = await service.getRate(currencyCode, forSave: true);
+      final quote = await lookup;
       if (ref.mounted && generation == _generation) {
         state = AsyncData(quote);
         _armExpiry();

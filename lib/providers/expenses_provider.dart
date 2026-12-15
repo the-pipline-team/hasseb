@@ -27,9 +27,16 @@
 //   never a startup snapshot.
 // - One queue for every read and change; a change starts from what is on
 //   disk now ([_months]) and the state is set only after storage succeeded.
-// - After a failed write the affected months are read again, so the state
-//   equals disk even if the platform failed after persisting. If that read
-//   fails, the state becomes an error and changes are refused until load().
+// - Every full read uses StorageService.loadExpenseMonths (audit 9): it
+//   re-reads the platform if a write failed and finishes a pending journal
+//   BEFORE listing months, so a hidden month or half of a move is never
+//   taken as the truth.
+// - After a failed write EVERYTHING is read again that way, so the state
+//   equals disk even if the platform failed after persisting or a rollback
+//   failed. If that read fails, the state becomes an error and changes are
+//   refused until load() works (no change is planned on a partial
+//   picture). Storage also refuses a save whose plan a journal replay made
+//   stale.
 // - REPAIR ON LOAD: an ID stored in two months, or a record stored under
 //   the wrong month key, is fixed with ONE saveMonths (first copy wins, in
 //   month order, as loadAllExpenses does) and reported as a warning. From
@@ -78,16 +85,21 @@ class ExpensesNotifier extends AsyncNotifier<List<Expense>> {
   Future<List<Expense>> _read(StorageService storage) async {
     _storage = storage;
     _months = null;
-    final warnings = <AppException>[];
+    final (months, warnings) = await _loadRepaired(storage);
+    _warnings = List.unmodifiable(warnings);
+    _months = months;
+    return _flatten(months);
+  }
 
-    // Month by month (not loadAllExpenses): the repair needs to see where
-    // each copy is stored.
-    final stored = <String, List<Expense>>{};
-    for (final key in storage.storedMonthKeys()) {
-      final month = await storage.loadMonth(key);
-      warnings.addAll(month.warnings);
-      stored[key] = month.value;
-    }
+  /// Reads every month through [StorageService.loadExpenseMonths] (trusted,
+  /// journal finished) and repairs IDs that are duplicated or misfiled.
+  /// Throws [AppException] if storage cannot be read or the repair written.
+  Future<(Map<String, List<Expense>>, List<AppException>)> _loadRepaired(
+    StorageService storage,
+  ) async {
+    final loaded = await storage.loadExpenseMonths();
+    final stored = loaded.value;
+    final warnings = <AppException>[...loaded.warnings];
 
     final months = <String, List<Expense>>{};
     final seen = <String>{};
@@ -119,10 +131,13 @@ class ExpensesNotifier extends AsyncNotifier<List<Expense>> {
         ),
       );
     }
-
-    _warnings = List.unmodifiable(warnings);
-    _months = months;
-    return _flatten(months);
+    return (
+      {
+        for (final entry in months.entries)
+          entry.key: List<Expense>.unmodifiable(entry.value),
+      },
+      warnings,
+    );
   }
 
   /// Reads the expenses from storage again.
@@ -216,7 +231,7 @@ class ExpensesNotifier extends AsyncNotifier<List<Expense>> {
     try {
       await storage.saveMonths(changes);
     } on AppException {
-      await _rereadAfterFailure(storage, changes.keys);
+      await _rereadAfterFailure(storage);
       rethrow;
     }
     final next = {...months};
@@ -231,26 +246,18 @@ class ExpensesNotifier extends AsyncNotifier<List<Expense>> {
     if (ref.mounted) state = AsyncData(_flatten(next));
   });
 
-  /// After a failed write: what do the affected months hold now? Usually the
-  /// old lists; if the platform failed AFTER persisting, the new ones.
-  Future<void> _rereadAfterFailure(
-    StorageService storage,
-    Iterable<String> keys,
-  ) async {
+  /// After a failed write: what does storage hold now? Usually the old
+  /// lists; if the platform failed AFTER persisting, the new ones; if a
+  /// rollback failed, whatever finishing its journal gives (audit 9 R9-2).
+  /// Read in full and trusted, never just the affected months. If that
+  /// fails, nothing is known: changes are refused until load() works.
+  Future<void> _rereadAfterFailure(StorageService storage) async {
+    _months = null;
     try {
-      final next = {..._months!};
-      for (final key in keys) {
-        final month = await storage.loadMonth(key);
-        if (month.value.isEmpty) {
-          next.remove(key);
-        } else {
-          next[key] = List.unmodifiable(month.value);
-        }
-      }
-      _months = next;
-      if (ref.mounted) state = AsyncData(_flatten(next));
+      final (months, _) = await _loadRepaired(storage);
+      _months = months;
+      if (ref.mounted) state = AsyncData(_flatten(months));
     } on AppException catch (error, stackTrace) {
-      _months = null;
       if (ref.mounted) state = AsyncError(error, stackTrace);
     }
   }

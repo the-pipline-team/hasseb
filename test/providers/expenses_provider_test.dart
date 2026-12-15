@@ -257,6 +257,90 @@ void main() {
     });
   });
 
+  group('audit 9: recovery never publishes a partial picture', () {
+    Future<void> expectBoth(List<String> want) async {
+      for (var i = 0; i < 2; i++) {
+        final all = ids(await reopened())..sort();
+        expect(all, want, reason: 'cold reopen ${i + 1}');
+      }
+    }
+
+    test('R9-1: failed delete + unreadable storage; load() fails until '
+        'storage heals, then shows the record; a later add keeps it', () async {
+      await seed(march, [lunch('original', mar1)]);
+      await ready();
+      store.refuseRemove.add(march);
+      store.failReadsWhenRemoveRefused = true;
+      await expectLater(
+        n().delete('original'),
+        appError(AppErrorCode.storageWrite),
+      );
+      expect(c.read(expensesProvider).hasError, isTrue);
+      store.refuseRemove.clear();
+      // Still unreadable: every reload fails, changes stay refused.
+      for (var i = 0; i < 2; i++) {
+        await expectLater(n().load(), throwsA(isA<AppException>()));
+        expect(c.read(expensesProvider).hasError, isTrue);
+        await expectLater(
+          n().add(lunch('next', mar2)),
+          appError(AppErrorCode.storageRead),
+        );
+      }
+      store.heal();
+      await n().load();
+      expect(ids(now()), ['original']);
+      await n().add(lunch('next', mar2));
+      await expectBoth(['next', 'original']);
+    });
+
+    test('R9-1 with two months: the hidden month is listed again', () async {
+      await seed(february, [lunch('feb', feb29)]);
+      await seed(march, [lunch('original', mar1)]);
+      await ready();
+      store.refuseRemove.add(march);
+      store.failReadsWhenRemoveRefused = true;
+      await expectLater(
+        n().delete('original'),
+        appError(AppErrorCode.storageWrite),
+      );
+      store.heal();
+      await n().load();
+      expect(ids(now()), ['feb', 'original']);
+      await n().add(lunch('next', mar2));
+      await expectBoth(['feb', 'next', 'original']);
+    });
+
+    for (final target in ['February', 'March']) {
+      test('R9-2: move fails and its rollback fails; after healing, an add '
+          'to $target keeps the original exactly once', () async {
+        await seed(march, [lunch('original', mar1)]);
+        await ready();
+        store.refuseSet.addAll([february, march]);
+        await expectLater(
+          n().edit(lunch('original', feb29)),
+          appError(AppErrorCode.storageWrite),
+        );
+        expect(
+          await store.stored('pending_write'),
+          isNotNull,
+          reason: 'the rollback failed, so the journal stays',
+        );
+        expect(c.read(expensesProvider).hasError, isTrue);
+        store.heal();
+        await expectLater(
+          n().add(lunch('next', target == 'February' ? feb29 : mar2)),
+          appError(AppErrorCode.storageRead),
+          reason: 'no change is planned on a picture taken mid-recovery',
+        );
+        await n().load();
+        expect(ids(now()), ['original']);
+        await n().add(lunch('next', target == 'February' ? feb29 : mar2));
+        expect(ids(now())..sort(), ['next', 'original']);
+        await expectBoth(['next', 'original']);
+      });
+    }
+  });
+
   group('court C5: repair on load', () {
     test('an ID stored in two months → kept once (first month), the other '
         'copy removed from disk; delete then really deletes', () async {
