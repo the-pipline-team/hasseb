@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../enums/category.dart';
 import '../logic/history_filter.dart';
+import 'today_provider.dart';
 
 final historyFilterProvider =
     NotifierProvider<HistoryFilterNotifier, HistoryFilter>(
@@ -25,15 +26,11 @@ final historyFilterProvider =
     );
 
 class HistoryFilterNotifier extends Notifier<HistoryFilter> {
-  /// [clock] is for tests. Defaults to the phone clock.
-  HistoryFilterNotifier({DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
-
-  final DateTime Function() _clock;
-
-  /// Opens on the current calendar month, page 1, no search.
+  /// Opens on the current calendar month, page 1, no search. Reads the
+  /// app's one clock (clockProvider) once: the History screen keeps the
+  /// month the user picked even if midnight passes while it is open.
   @override
-  HistoryFilter build() => HistoryFilter.forMonthOf(_clock());
+  HistoryFilter build() => HistoryFilter.forMonthOf(ref.read(clockProvider)());
 
   void showMonth(int year, int month) => state = state.withMonth(year, month);
   void previousMonth() => state = state.previousMonth();

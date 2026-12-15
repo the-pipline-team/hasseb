@@ -6,14 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hasseb/enums/category.dart';
 import 'package:hasseb/providers/history_filter_provider.dart';
+import 'package:hasseb/providers/today_provider.dart';
 
 void main() {
   ProviderContainer containerAt(DateTime now) => ProviderContainer.test(
-    overrides: [
-      historyFilterProvider.overrideWith(
-        () => HistoryFilterNotifier(clock: () => now),
-      ),
-    ],
+    overrides: [clockProvider.overrideWithValue(() => now)],
   );
 
   test('starts on the current calendar month, page 1, no search', () {

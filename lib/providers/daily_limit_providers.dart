@@ -11,8 +11,13 @@
 //                               monthlyBudget: settings.monthlyBudget,
 //                               allowanceDay: settings.allowanceDay,
 //                               expenses: ref.watch(expensesProvider),
-//                               today: <today, from a clock P3/P1 agree on>)
-//   todayExpensesProvider  → todayExpenses(expenses, today)
+//                               today: ref.watch(todayProvider))
+//   todayExpensesProvider  → todayExpenses(expenses, ref.watch(todayProvider))
+//
+// READY NOW: todayProvider (today_provider.dart), the one shared "today"
+// that moves at local midnight and on resume (P3 calls refresh() on
+// AppLifecycleState.resumed). cycleSpent and daysLeft should be read from
+// the ONE dailyLimitProvider result (review round 2), not recomputed.
 //
 // Logic: lib/logic/daily_limit.dart, lib/core/utils/date_cycle_utils.dart,
 // lib/logic/history_filter.dart (todayExpenses). Tests: test/logic/.
