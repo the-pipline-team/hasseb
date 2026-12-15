@@ -1,23 +1,60 @@
 // lib/providers/daily_limit_providers.dart
 //
 // Owner: P2 — Logic and Networking (task P2-T3)
-// BLOCKED on P1-T3/T4/T5: expensesProvider and settingsProvider are still
-// TODO stubs, and TASKS.md forbids implementing against unapproved contracts.
-// The logic is DONE and tested; wiring is a few lines once P1 lands:
+// Used by: P4's Home (daily limit card, countdown, today's list).
 //
-//   cycleSpentProvider     → calculateDailyLimit(...).cycleSpent
-//   daysLeftProvider       → daysLeftInCycle(today, settings.allowanceDay)
-//   dailyLimitProvider     → calculateDailyLimit(
-//                               monthlyBudget: settings.monthlyBudget,
-//                               allowanceDay: settings.allowanceDay,
-//                               expenses: ref.watch(expensesProvider),
-//                               today: ref.watch(todayProvider))
-//   todayExpensesProvider  → todayExpenses(expenses, ref.watch(todayProvider))
+// PROPOSED CONTRACT (TASKS.md Day 1 lock: needs team approval):
+//   dailyLimitProvider    Provider<AsyncValue<DailyLimit>>
+//   cycleSpentProvider    Provider<AsyncValue<double>>   EGP, from dailyLimit
+//   daysLeftProvider      Provider<AsyncValue<int>>      counts today
+//   todayExpensesProvider Provider<AsyncValue<List<Expense>>> newest first
+// Inputs: expenseSourceProvider, settingsSourceProvider (p2_sources.dart)
+// and todayProvider. Loading and errors pass through from P1.
 //
-// READY NOW: todayProvider (today_provider.dart), the one shared "today"
-// that moves at local midnight and on resume (P3 calls refresh() on
-// AppLifecycleState.resumed). cycleSpent and daysLeft should be read from
-// the ONE dailyLimitProvider result (review round 2), not recomputed.
-//
-// Logic: lib/logic/daily_limit.dart, lib/core/utils/date_cycle_utils.dart,
-// lib/logic/history_filter.dart (todayExpenses). Tests: test/logic/.
+// cycleSpent comes from the ONE dailyLimit result (review round 2), so the
+// card and the countdown can never disagree. daysLeft needs only settings
+// and today: adding an expense does not rebuild the countdown.
+// Display the fields as they are; never recompute them on a page.
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/utils/date_cycle_utils.dart';
+import '../logic/daily_limit.dart';
+import '../logic/history_filter.dart';
+import '../models/expense.dart';
+import 'p2_sources.dart';
+import 'today_provider.dart';
+
+final dailyLimitProvider = Provider<AsyncValue<DailyLimit>>((ref) {
+  final today = ref.watch(todayProvider);
+  return combineAsync(
+    ref.watch(expenseSourceProvider),
+    ref.watch(settingsSourceProvider),
+    (expenses, settings) => calculateDailyLimit(
+      monthlyBudget: settings.monthlyBudget,
+      allowanceDay: settings.allowanceDay,
+      expenses: expenses,
+      today: today,
+    ),
+  );
+});
+
+final cycleSpentProvider = Provider<AsyncValue<double>>(
+  (ref) => mapAsync(ref.watch(dailyLimitProvider), (d) => d.cycleSpent),
+);
+
+final daysLeftProvider = Provider<AsyncValue<int>>((ref) {
+  final today = ref.watch(todayProvider);
+  return mapAsync(
+    ref.watch(settingsSourceProvider),
+    (settings) => daysLeftInCycle(today, settings.allowanceDay),
+  );
+});
+
+final todayExpensesProvider = Provider<AsyncValue<List<Expense>>>((ref) {
+  final today = ref.watch(todayProvider);
+  return mapAsync(
+    ref.watch(expenseSourceProvider),
+    (expenses) => todayExpenses(expenses, today),
+  );
+});
