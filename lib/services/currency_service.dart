@@ -233,6 +233,14 @@ class CurrencyService {
       }
     } on AppException catch (error) {
       failure = error;
+    } catch (error, stackTrace) {
+      // Only AppException leaves getRate. Anything else from the request
+      // still falls back to the cache below (R5-3).
+      failure = AppException(
+        AppErrorCode.unknown,
+        'Rate request failed (${error.runtimeType})',
+        stackTrace: stackTrace,
+      );
     }
 
     // 3. N1: read the cache AGAIN, with ONE new clock reading for the whole
@@ -275,6 +283,19 @@ class CurrencyService {
       'No live or cached rate',
       cause: failure,
     );
+  }
+
+  /// Settings → "clear saved rates" (R5-4). Removes the stored quotes AND
+  /// this session's in-memory copies, so no cleared rate can come back from
+  /// memory. A request already running is NOT cancelled: if it finishes
+  /// after the clear, it stores the fresh rates it fetched, which is real
+  /// data the user would get from the next lookup anyway. Callers should
+  /// then invalidate currencyProvider so open previews reload.
+  /// Throws [AppException] (storageWrite) if the stored copy could not be
+  /// removed; the memory copies are cleared either way.
+  Future<void> clearCache() async {
+    _sessionLive.clear();
+    await _storage.clearCurrencyCache();
   }
 
   /// The cached quote for [code] if it passes [isValidQuote] at [now].
@@ -376,7 +397,22 @@ class CurrencyService {
       );
     }
 
-    final body = await _readLimited(response, cancel);
+    final List<int> body;
+    try {
+      body = await _readLimited(response, cancel);
+    } on AppException {
+      rethrow;
+    } catch (error, stackTrace) {
+      // R5-3, defense in depth: anything unexpected while reading becomes
+      // a typed error (type only, no body text), so getRate can still fall
+      // back to the cache. Only AppException may leave this service.
+      cancel.cancel();
+      throw AppException(
+        AppErrorCode.malformedResponse,
+        'Rate response could not be read (${error.runtimeType})',
+        stackTrace: stackTrace,
+      );
+    }
     final Object? json;
     try {
       json = jsonDecode(utf8.decode(body));
@@ -396,11 +432,25 @@ class CurrencyService {
     Response<ResponseBody> response,
     CancelToken cancel,
   ) {
-    final declared = int.tryParse(
-      response.headers.value(Headers.contentLengthHeader) ?? '',
-    );
+    // R5-3: read the header as a LIST. Dio's single-value accessor throws a
+    // plain exception when a header repeats, which escaped getRate's
+    // AppException handling and skipped the cached-rate fallback.
+    // Several values (equal or not), or one that is not a whole number,
+    // is an ambiguous length: refused.
+    final lengths = response.headers[Headers.contentLengthHeader];
+    int? declared;
+    if (lengths != null && lengths.isNotEmpty) {
+      declared = lengths.length == 1 ? int.tryParse(lengths.single) : null;
+      if (declared == null || declared < 0) {
+        cancel.cancel();
+        return Future.error(_malformed('Ambiguous Content-Length'));
+      }
+    }
     final stream = response.data?.stream;
-    if (stream == null) return Future.error(_malformed('Empty response'));
+    if (stream == null) {
+      cancel.cancel();
+      return Future.error(_malformed('Empty response'));
+    }
     if (declared != null && declared > maxResponseBytes) {
       cancel.cancel(); // release the connection without reading it
       return Future.error(_malformed('Response is too large'));

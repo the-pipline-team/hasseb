@@ -1194,13 +1194,108 @@ void main() {
       expect(error.toString(), isNot(contains('PRIVATE_PARTIAL')));
     });
   });
+
+  group(
+    'R5-3: ambiguous Content-Length is a typed error, cache still used',
+    () {
+      final cases = {
+        'two equal values': ['2', '2'],
+        'two different values': ['2', '900000'],
+        'not a number': ['abc'],
+        'negative': ['-1'],
+      };
+      cases.forEach((name, lengths) {
+        test('$name, no cache: rateUnavailable (an AppException)', () async {
+          final controller = StreamController<Uint8List>();
+          final service = CurrencyService(
+            await sharedStore(),
+            adapter: StreamAdapter(controller.stream, contentLengths: lengths),
+            clock: () => testNow,
+          );
+          await expectLater(
+            service.getRate('USD'),
+            throwsA(
+              isA<AppException>().having(
+                (e) => e.code,
+                'code',
+                AppErrorCode.rateUnavailable,
+              ),
+            ),
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(controller.hasListener, isFalse, reason: 'cancelled');
+        });
+
+        test('$name, stale cache: the cached quote', () async {
+          final stale = usdAt(testNow.subtract(const Duration(days: 3)));
+          final service = CurrencyService(
+            await sharedStore([stale]),
+            adapter: StreamAdapter(
+              const Stream<Uint8List>.empty(),
+              contentLengths: lengths,
+            ),
+            clock: () => testNow,
+          );
+          final quote = await service.getRate('USD');
+          expect(quote.rate, stale);
+          expect(quote.isCached, isTrue);
+        });
+      });
+
+      test('fetchRates gives malformedResponse with a fixed message', () async {
+        final service = CurrencyService(
+          await sharedStore(),
+          adapter: StreamAdapter(
+            const Stream<Uint8List>.empty(),
+            contentLengths: ['2', '2'],
+          ),
+          clock: () => testNow,
+        );
+        await expectLater(
+          service.fetchRates(),
+          throwsA(
+            isA<AppException>()
+                .having((e) => e.code, 'code', AppErrorCode.malformedResponse)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Ambiguous Content-Length',
+                ),
+          ),
+        );
+      });
+    },
+  );
+
+  group('R5-4: clearCache removes stored and in-memory quotes', () {
+    test('a session quote (slow clock) is gone after clearCache', () async {
+      final store = await sharedStore();
+      final server = FakeAdapter(
+        json: responseAt(testNow.add(const Duration(hours: 1))),
+      );
+      final service = serviceOn(store, server);
+      await service.getRate('USD'); // session copy, not stored
+      await service.clearCache();
+      await service.getRate('USD');
+      expect(server.calls, 2, reason: 'asked the API again, not memory');
+    });
+
+    test('stored quotes are removed', () async {
+      final store = await sharedStore([usdAt(DateTime.utc(2026, 12, 14))]);
+      await serviceOn(store, FakeAdapter(json: realResponse())).clearCache();
+      expect(store.readCachedRates(), isEmpty);
+    });
+  });
 }
 
 /// A server whose body is any byte stream (status 200).
 class StreamAdapter implements HttpClientAdapter {
-  StreamAdapter(this.body, {this.contentLength});
+  StreamAdapter(this.body, {this.contentLength, this.contentLengths});
   final Stream<Uint8List> body;
   final int? contentLength;
+
+  /// Raw Content-Length values, for repeated or broken headers (R5-3).
+  final List<String>? contentLengths;
 
   @override
   Future<ResponseBody> fetch(
@@ -1213,7 +1308,9 @@ class StreamAdapter implements HttpClientAdapter {
     headers: {
       Headers.contentTypeHeader: [Headers.jsonContentType],
       if (contentLength != null)
-        Headers.contentLengthHeader: ['$contentLength'],
+        Headers.contentLengthHeader: ['$contentLength']
+      else
+        Headers.contentLengthHeader: ?contentLengths,
     },
   );
 
