@@ -770,11 +770,14 @@ class StorageService {
   /// Removes every `backup_*` copy. Call after the user has seen the
   /// damaged-data notice: backups can hold titles and notes of expenses the
   /// user later deleted (reviewer #4). Throws [AppException] (storageWrite).
+  /// Also empties [recoveryWarnings] once every backup is gone: the notice
+  /// was seen, so a reload of the startup state does not show it again.
   Future<void> clearBackups() => _serialized(() async {
     await _ensureTrusted(AppErrorCode.storageWrite);
     for (final key in _prefs.getKeys().toList()) {
       if (key.startsWith(AppConstants.backupKeyPrefix)) await _remove(key);
     }
+    _recovery.clear();
   });
 
   /// Writes a string and converts any failure into AppException.

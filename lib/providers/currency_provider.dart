@@ -49,14 +49,25 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/errors/app_exception.dart';
 import '../services/currency_service.dart';
+import 'storage_provider.dart';
 
-final currencyServiceProvider = Provider<CurrencyService>(
-  (ref) => throw UnimplementedError(
-    'currencyServiceProvider must be overridden with a CurrencyService '
-    'until P1 storageProvider exists (see currency_provider.dart)',
-  ),
-);
+/// The app's one CurrencyService, on the app's one StorageService. Built
+/// only from storage that is OPEN (AsyncData, not loading or failed), so it
+/// never holds an instance that is being replaced. Before that it throws
+/// AppException(storageRead): currencyProvider shows an error, EGP entry
+/// is unaffected. Rebuilt (fresh session memory) if storage is re-created.
+final currencyServiceProvider = Provider<CurrencyService>((ref) {
+  final storage = ref.watch(storageProvider);
+  if (storage.isLoading || storage.hasError || !storage.hasValue) {
+    throw const AppException(
+      AppErrorCode.storageRead,
+      'Storage is not open yet',
+    );
+  }
+  return CurrencyService(storage.requireValue);
+}, retry: noRetry);
 
 /// How long an open form may show a preview before it is asked again.
 /// Overridable in tests.
