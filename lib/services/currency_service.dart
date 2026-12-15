@@ -36,7 +36,9 @@
 //   a rate (P5 Add/Edit preview, P6 Settings) must show [attributionText]
 //   as a link to [attributionUrl].
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -71,12 +73,16 @@ class CurrencyService {
   /// clock. A8: tests inject only the HTTP adapter, never a whole Dio, so
   /// no caller's base URL, query parameters, timeouts or interceptors can
   /// reach the rate request. The client is always this service's own.
+  ///
+  /// [responseDeadline] is for tests; defaults to [totalTimeout].
   CurrencyService(
     this._storage, {
     HttpClientAdapter? adapter,
     DateTime Function()? clock,
+    Duration? responseDeadline,
   }) : _dio = _createDio(),
-       _clock = clock ?? DateTime.now {
+       _clock = clock ?? DateTime.now,
+       _deadline = responseDeadline ?? totalTimeout {
     if (adapter != null) _dio.httpClientAdapter = adapter;
   }
 
@@ -115,6 +121,7 @@ class CurrencyService {
   final StorageService _storage;
   final Dio _dio;
   final DateTime Function() _clock;
+  final Duration _deadline;
 
   /// N2: the request that is running now, shared by every caller.
   Future<List<CurrencyRate>>? _inFlight;
@@ -127,6 +134,16 @@ class CurrencyService {
   /// Timeouts for the rate request (also asserted by tests).
   static const Duration connectTimeout = Duration(seconds: 5);
   static const Duration receiveTimeout = Duration(seconds: 5);
+
+  /// N7: the whole body must arrive within this time. [receiveTimeout]
+  /// only limits the gap BETWEEN chunks, so a server trickling one byte
+  /// every 4 s would never time out without it.
+  static const Duration totalTimeout = Duration(seconds: 15);
+
+  /// N7: the most bytes read from a response. The real body is ~5–10 KB;
+  /// a captive portal, a broken proxy or a hostile server sending more is
+  /// cut off here instead of filling the phone's memory.
+  static const int maxResponseBytes = 256 * 1024;
 
   static Dio _createDio() => Dio(
     BaseOptions(connectTimeout: connectTimeout, receiveTimeout: receiveTimeout),
@@ -309,16 +326,22 @@ class CurrencyService {
   ///
   /// UI code should call [getRate] instead: this method skips the cache.
   Future<List<CurrencyRate>> fetchRates() async {
-    final Response<String> response;
+    final Response<ResponseBody> response;
+    // N7: cancelling Dio's body stream does NOT stop the download (its
+    // wrapper has no onCancel); this token closes the connection.
+    final cancel = CancelToken();
     try {
       // N5: absolute URL from a constant, so an injected Dio's baseUrl
       // cannot change it. No redirects, and only 200 counts as success.
       // The body is read as plain text and decoded below, so a broken body
       // never depends on Dio's JSON transformer.
-      response = await _dio.getUri<String>(
+      response = await _dio.getUri<ResponseBody>(
         endpoint,
+        cancelToken: cancel,
         options: Options(
-          responseType: ResponseType.plain,
+          // N7: a stream, so the size and total-time limits apply while
+          // reading (ResponseType.plain would buffer everything first).
+          responseType: ResponseType.stream,
           followRedirects: false,
           maxRedirects: 0,
           receiveDataWhenStatusError: false, // keep no error bodies
@@ -351,21 +374,84 @@ class CurrencyService {
         realUri.host != endpoint.host ||
         realUri.userInfo.isNotEmpty ||
         realUri.port != 443) {
+      cancel.cancel(); // never read a body from the wrong address
       throw const AppException(
         AppErrorCode.server,
         'Rate response came from an unexpected address',
       );
     }
 
+    final body = await _readLimited(response, cancel);
     final Object? json;
     try {
-      json = jsonDecode(response.data ?? '');
+      json = jsonDecode(utf8.decode(body));
     } on FormatException {
       // N6: no cause, because the FormatException carries the body.
       throw _malformed('Response is not valid JSON');
     }
     // The skew limit is checked against the clock NOW, after the response.
     return parseRates(json, now: _clock());
+  }
+
+  /// N7: reads the body, at most [maxResponseBytes], within [_deadline].
+  /// A declared Content-Length over the limit is refused before reading.
+  /// On any stop [cancel] closes the connection, so nothing keeps
+  /// downloading in the background.
+  Future<List<int>> _readLimited(
+    Response<ResponseBody> response,
+    CancelToken cancel,
+  ) {
+    final declared = int.tryParse(
+      response.headers.value(Headers.contentLengthHeader) ?? '',
+    );
+    final stream = response.data?.stream;
+    if (stream == null) return Future.error(_malformed('Empty response'));
+    if (declared != null && declared > maxResponseBytes) {
+      cancel.cancel(); // release the connection without reading it
+      return Future.error(_malformed('Response is too large'));
+    }
+
+    final done = Completer<List<int>>();
+    final bytes = BytesBuilder(copy: false);
+    late final StreamSubscription<List<int>> subscription;
+    void fail(AppException error) {
+      subscription.cancel();
+      cancel.cancel();
+      if (!done.isCompleted) done.completeError(error);
+    }
+
+    subscription = stream.listen(
+      (chunk) {
+        if (bytes.length + chunk.length > maxResponseBytes) {
+          fail(_malformed('Response is too large'));
+        } else {
+          bytes.add(chunk);
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) => fail(
+        AppException(
+          error is DioException ? _codeFor(error) : AppErrorCode.network,
+          'Rate response was interrupted',
+          // Type only: a stream error must not carry partial body text.
+          stackTrace: stackTrace,
+        ),
+      ),
+      onDone: () {
+        if (!done.isCompleted) done.complete(bytes.takeBytes());
+      },
+      cancelOnError: true,
+    );
+    return done.future.timeout(
+      _deadline,
+      onTimeout: () {
+        subscription.cancel();
+        cancel.cancel();
+        throw const AppException(
+          AppErrorCode.timeout,
+          'Rate response took too long',
+        );
+      },
+    );
   }
 
   /// Turns the API JSON into CurrencyRate objects.

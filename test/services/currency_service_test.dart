@@ -8,6 +8,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -744,7 +745,7 @@ void main() {
       expect(sent.followRedirects, isFalse);
       expect(sent.maxRedirects, 0);
       expect(sent.receiveDataWhenStatusError, isFalse);
-      expect(sent.responseType, ResponseType.plain);
+      expect(sent.responseType, ResponseType.stream, reason: 'N7 limits');
     });
 
     Future<void> expectFetchCode(FakeAdapter server, AppErrorCode code) async {
@@ -1135,9 +1136,153 @@ void main() {
       expect(store.readCachedRate('USD'), newer);
     });
   });
+
+  group('N7: response size and total time are limited', () {
+    Future<AppException> fetchError(
+      StreamAdapter server, {
+      Duration? deadline,
+    }) async {
+      final service = CurrencyService(
+        await sharedStore(),
+        adapter: server,
+        clock: () => testNow,
+        responseDeadline: deadline,
+      );
+      try {
+        await service.fetchRates();
+      } on AppException catch (e) {
+        return e;
+      }
+      fail('fetchRates should have failed');
+    }
+
+    test('a normal body in many small chunks is read', () async {
+      final bytes = utf8.encode(jsonEncode(realResponse()));
+      final server = StreamAdapter(
+        Stream.fromIterable([
+          for (var i = 0; i < bytes.length; i += 100)
+            Uint8List.fromList(bytes.sublist(i, min(i + 100, bytes.length))),
+        ]),
+      );
+      final service = CurrencyService(
+        await sharedStore(),
+        adapter: server,
+        clock: () => testNow,
+      );
+      expect(await service.fetchRates(), isNotEmpty);
+    });
+
+    test(
+      'a body over the limit is cut off: malformed, stream cancelled',
+      () async {
+        final chunk = Uint8List(64 * 1024);
+        final controller = StreamController<Uint8List>();
+        controller.onListen = () {
+          for (var i = 0; i < 160; i++) {
+            controller.add(chunk); // 10 MB offered
+          }
+        };
+        final error = await fetchError(StreamAdapter(controller.stream));
+        expect(error.code, AppErrorCode.malformedResponse);
+        expect(error.message, 'Response is too large');
+        await Future<void>.delayed(Duration.zero); // Dio cancels async
+        expect(controller.hasListener, isFalse, reason: 'cancelled');
+      },
+    );
+
+    test(
+      'a declared Content-Length over the limit is refused unread',
+      () async {
+        final controller = StreamController<Uint8List>();
+        final error = await fetchError(
+          StreamAdapter(
+            controller.stream,
+            contentLength: CurrencyService.maxResponseBytes + 1,
+          ),
+        );
+        expect(error.message, 'Response is too large');
+        await Future<void>.delayed(Duration.zero); // Dio cancels async
+        expect(controller.hasListener, isFalse, reason: 'connection released');
+      },
+    );
+
+    test('exactly the limit is still read (then fails as JSON)', () async {
+      final error = await fetchError(
+        StreamAdapter(
+          Stream.value(Uint8List(CurrencyService.maxResponseBytes)),
+        ),
+      );
+      expect(error.message, 'Response is not valid JSON');
+    });
+
+    test('a trickling endless body hits the total deadline: timeout', () async {
+      final controller = StreamController<Uint8List>();
+      final ticker = Timer.periodic(
+        const Duration(milliseconds: 5),
+        (_) => controller.add(Uint8List(1)),
+      );
+      addTearDown(ticker.cancel);
+      final error = await fetchError(
+        StreamAdapter(controller.stream),
+        deadline: const Duration(milliseconds: 60),
+      );
+      expect(error.code, AppErrorCode.timeout);
+      await Future<void>.delayed(Duration.zero); // Dio cancels async
+      expect(controller.hasListener, isFalse, reason: 'cancelled');
+    });
+
+    test('invalid UTF-8: malformed, no cause', () async {
+      final error = await fetchError(
+        StreamAdapter(Stream.value(Uint8List.fromList([0x7B, 0xFF, 0x7D]))),
+      );
+      expect(error.code, AppErrorCode.malformedResponse);
+      expect(error.cause, isNull);
+    });
+
+    test('a connection lost mid-body: network error, no body text', () async {
+      final controller = StreamController<Uint8List>();
+      controller.onListen = () {
+        controller.add(utf8.encode('{"result":"PRIVATE_PARTIAL'));
+        controller.addError(const SocketExceptionLike());
+      };
+      final error = await fetchError(StreamAdapter(controller.stream));
+      expect(error.code, AppErrorCode.network);
+      expect(error.toString(), isNot(contains('PRIVATE_PARTIAL')));
+    });
+  });
 }
 
 extension on CurrencyRate {
   CurrencyRate copyWithCode(String code) =>
       CurrencyRate(currencyCode: code, rate: rate, timestamp: timestamp);
+}
+
+/// A server whose body is any byte stream (status 200).
+class StreamAdapter implements HttpClientAdapter {
+  StreamAdapter(this.body, {this.contentLength});
+  final Stream<Uint8List> body;
+  final int? contentLength;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => ResponseBody(
+    body,
+    200,
+    headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+      if (contentLength != null)
+        Headers.contentLengthHeader: ['$contentLength'],
+    },
+  );
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Stands in for an I/O error raised by the connection mid-body.
+class SocketExceptionLike implements Exception {
+  const SocketExceptionLike();
 }

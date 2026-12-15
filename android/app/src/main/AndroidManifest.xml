@@ -5,7 +5,10 @@
     <application
         android:label="hasseb"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="false">
+        <!-- P2: HTTPS only. Android allows plain HTTP by default below
+             API 28 and minSdk is 24; the app never needs HTTP. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
