@@ -171,21 +171,31 @@ bool _mentionsForeignCurrency(String title) {
   return false;
 }
 
-/// Any ISO 4217 code except EGP. Codes that are also everyday English
-/// words ("try", "top", "pen") count only in capitals ("TRY").
+/// A foreign currency code (audit R4-1):
+/// - ANY standalone three capital Latin letters except EGP, known or not
+///   ("XCG", "ZWG", a code added after this list was written). The cost is
+///   that brand names like "KFC 35" also open the form once: when in doubt,
+///   open the form;
+/// - in lower case, only codes in [_isoCodes], and codes that are everyday
+///   English words ("try", "top", "pen") never.
 bool _isForeignIsoCode(String word) {
-  if (word.length != 3) return false;
+  if (word.length != 3 || word.toUpperCase() == 'EGP') return false;
+  if (_threeCapitals.hasMatch(word)) return true;
   final upper = word.toUpperCase();
-  if (upper == 'EGP' || !_isoCodes.contains(upper)) return false;
-  return word == upper || !_englishWordCodes.contains(word.toLowerCase());
+  return _isoCodes.contains(upper) &&
+      !_englishWordCodes.contains(word.toLowerCase());
 }
+
+final RegExp _threeCapitals = RegExp(r'^[A-Z]{3}$');
 
 final RegExp _scriptBoundary = RegExp(
   r'(?<=[؀-ۿ])(?=[A-Za-z])|(?<=[A-Za-z])(?=[؀-ۿ])',
 );
 final RegExp _nonLetters = RegExp(r'[^\p{L}]+', unicode: true);
 
-/// Active ISO 4217 currency codes.
+/// Active ISO 4217 currency codes, checked against the ISO 4217 list as of
+/// December 2026 (includes XCG, amendment 176, and ZWG, amendment 177).
+/// Used for LOWER-CASE matching; capitals are caught without a list.
 const Set<String> _isoCodes = {
   'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN', //
   'BAM', 'BBD', 'BDT', 'BGN', 'BHD', 'BIF', 'BMD', 'BND', 'BOB', 'BOV', //
@@ -203,7 +213,8 @@ const Set<String> _isoCodes = {
   'SOS', 'SRD', 'SSP', 'STN', 'SVC', 'SYP', 'SZL', 'THB', 'TJS', 'TMT', //
   'TND', 'TOP', 'TRY', 'TTD', 'TWD', 'TZS', 'UAH', 'UGX', 'USD', 'USN', //
   'UYI', 'UYU', 'UYW', 'UZS', 'VED', 'VES', 'VND', 'VUV', 'WST', 'XAF', //
-  'XAG', 'XAU', 'XCD', 'XDR', 'XOF', 'XPF', 'YER', 'ZAR', 'ZMW', 'ZWL', //
+  'XAG', 'XAU', 'XCD', 'XCG', 'XDR', 'XOF', 'XPF', 'YER', 'ZAR', 'ZMW', //
+  'ZWG', 'ZWL', //
 };
 
 /// ISO codes that are also common words in lower case.

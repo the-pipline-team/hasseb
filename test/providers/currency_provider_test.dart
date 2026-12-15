@@ -366,4 +366,27 @@ void main() {
       sub.close();
     });
   });
+
+  test('Review round 4: success → failed save → no background request until '
+      'Retry', () async {
+    final (container, server) = await setUpContainer(
+      previewMaxAge: const Duration(milliseconds: 150),
+    );
+    final sub = container.listen(currencyProvider('USD'), (_, _) {});
+    await container.read(currencyProvider('USD').future); // call 1
+    await store.clearCurrencyCache();
+    server.offline = true;
+    await expectLater(
+      container.read(currencyProvider('USD').notifier).quoteForSave(),
+      throwsA(isA<AppException>()), // call 2, original exception kept
+    );
+    expect(sub.read().hasError, isTrue, reason: 'old live preview gone');
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(server.calls, 2, reason: 'no unsolicited request');
+    server.offline = false;
+    await container.read(currencyProvider('USD').notifier).retry();
+    expect(server.calls, 3);
+    expect(sub.read().hasValue, isTrue);
+    expect(sub.read().hasError, isFalse);
+  });
 }

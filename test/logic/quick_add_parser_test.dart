@@ -229,4 +229,19 @@ void main() {
       expect(parseQuickAdd(input)!.needsReview, isFalse, reason: input);
     }
   });
+
+  test('Review round 4: XCG, ZWG and unknown capital codes → review', () {
+    for (final input in [
+      'coffee XCG 35', '35 coffee XCG', 'coffee xcg 35', //
+      'coffee ZWG 35', '35 coffee ZWG', 'coffee zwg 35', //
+      'قهوة بالXCG ٣٥', 'lunch QQQ 35', //
+    ]) {
+      final result = parseQuickAdd(input);
+      expect(result!.isComplete, isFalse, reason: input);
+      expect(result.input, input, reason: input);
+    }
+    for (final input in ['35 coffee EGP', 'coffee cup 35', 'drinks 35']) {
+      expect(parseQuickAdd(input)!.needsReview, isFalse, reason: input);
+    }
+  });
 }

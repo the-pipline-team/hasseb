@@ -82,13 +82,18 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   /// lookup (audit R3-3): a failure waits for the user's Retry.
   Timer? _expiry;
 
+  /// Bumped by every lookup; a lookup publishes only if it is still the
+  /// newest, so a slow older one never replaces newer state (audit R4-2).
+  int _generation = 0;
+
   @override
   Future<RateQuote> build() async {
     ref.onDispose(_cancelExpiry); // registered before any await
+    final generation = ++_generation;
     final quote = await ref
         .watch(currencyServiceProvider)
         .getRate(currencyCode);
-    _armExpiry();
+    if (generation == _generation) _armExpiry();
     return quote;
   }
 
@@ -104,14 +109,28 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   /// open, the result is still RETURNED to the caller but not published as
   /// preview state (audit R3-2). P5 must check that the form is still open
   /// and that the selected currency and draft still match before saving.
+  ///
+  /// On failure (audit R4-2) the preview timer is already cancelled, the
+  /// error is published as state (the old live preview is no longer shown),
+  /// the original exception is rethrown to the caller, and nothing is asked
+  /// again until the user taps Retry.
   Future<RateQuote> quoteForSave() async {
     final service = ref.read(currencyServiceProvider); // read before await
-    final quote = await service.getRate(currencyCode, forSave: true);
-    if (ref.mounted) {
-      state = AsyncData(quote);
-      _armExpiry();
+    _cancelExpiry();
+    final generation = ++_generation;
+    try {
+      final quote = await service.getRate(currencyCode, forSave: true);
+      if (ref.mounted && generation == _generation) {
+        state = AsyncData(quote);
+        _armExpiry();
+      }
+      return quote;
+    } catch (error, stackTrace) {
+      if (ref.mounted && generation == _generation) {
+        state = AsyncError<RateQuote>(error, stackTrace);
+      }
+      rethrow;
     }
-    return quote;
   }
 
   /// Asks again, cache-first like the first lookup: a valid quote under
