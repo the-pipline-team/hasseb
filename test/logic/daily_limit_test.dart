@@ -72,14 +72,16 @@ void main() {
       expect(isInCycle(DateTime(2028, 2, 25), today, 25), isTrue);
     });
 
-    test(
-      'UTC time is read as local time (same rule as Expense.monthKeyFor)',
-      () {
-        final utc = DateTime.utc(2028, 3, 1, 12);
-        expect(dateOnly(utc), dateOnly(utc.toLocal()));
-        expect(isSameDay(utc, utc.toLocal()), isTrue);
-      },
-    );
+    test('a UTC instant counts on its LOCAL day', () {
+      // Built from local times, so this works in every time zone:
+      // just after local midnight on 1 March, and just before it on 29 Feb.
+      final afterMidnight = DateTime(2028, 3, 1, 0, 30).toUtc();
+      final beforeMidnight = DateTime(2028, 2, 29, 23, 30).toUtc();
+      expect(dateOnly(afterMidnight), DateTime(2028, 3, 1));
+      expect(dateOnly(beforeMidnight), DateTime(2028, 2, 29));
+      expect(isInCycle(afterMidnight, DateTime(2028, 3, 1), 1), isTrue);
+      expect(isInCycle(beforeMidnight, DateTime(2028, 3, 1), 1), isFalse);
+    });
 
     test('every allowance day 1–28 gives a valid cycle', () {
       for (var day = 1; day <= 28; day++) {
@@ -169,6 +171,21 @@ void main() {
       final result = calc([egp(150, march1)]);
       expect(result.availableNow, -50);
     });
+
+    test(
+      'target - spent today always equals available (one rounding point)',
+      () {
+        // 200.25 / 2 days = 100.125 → 100.13. 100.13 - 110 = -9.87.
+        final result = calculateDailyLimit(
+          monthlyBudget: 200.25,
+          allowanceDay: 1,
+          expenses: [egp(110, DateTime(2028, 3, 30))],
+          today: DateTime(2028, 3, 30),
+        );
+        expect(result.dailyTarget, 100.13);
+        expect(result.availableNow, -9.87);
+      },
+    );
 
     test('decimals are rounded to piastres', () {
       final result = calc([egp(0.1, march1), egp(0.2, march1)]);

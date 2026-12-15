@@ -15,9 +15,14 @@
 //   availableNow    = dailyTarget - spentToday             negative = overspent today
 //
 // Every amount uses `amountInEgp`, never the original foreign amount.
+//
+// ROUNDING: dailyTarget is rounded first and availableNow is computed from
+// that rounded value, so "target - spent today" on screen always equals
+// "available". P4: display these fields as they are, never recompute them.
 // PURE DART: no Flutter or Riverpod imports.
 
 import '../core/utils/date_cycle_utils.dart';
+import '../models/currency_rate.dart';
 import '../models/expense.dart';
 
 /// The result shown on the Home card.
@@ -70,18 +75,17 @@ DailyLimit calculateDailyLimit({
 
   final daysLeft = daysLeftInCycle(today, allowanceDay);
   final remainingAtDawn = monthlyBudget - (cycleSpent - spentToday);
-  final dailyTarget = remainingAtDawn > 0 ? remainingAtDawn / daysLeft : 0.0;
+  final dailyTarget = CurrencyRate.roundMoney(
+    remainingAtDawn > 0 ? remainingAtDawn / daysLeft : 0.0,
+  );
 
   return DailyLimit(
-    cycleSpent: _round(cycleSpent),
-    spentToday: _round(spentToday),
-    remainingAtDawn: _round(remainingAtDawn),
-    remainingInCycle: _round(monthlyBudget - cycleSpent),
+    cycleSpent: CurrencyRate.roundMoney(cycleSpent),
+    spentToday: CurrencyRate.roundMoney(spentToday),
+    remainingAtDawn: CurrencyRate.roundMoney(remainingAtDawn),
+    remainingInCycle: CurrencyRate.roundMoney(monthlyBudget - cycleSpent),
     daysLeft: daysLeft,
-    dailyTarget: _round(dailyTarget),
-    availableNow: _round(dailyTarget - spentToday),
+    dailyTarget: dailyTarget,
+    availableNow: CurrencyRate.roundMoney(dailyTarget - spentToday),
   );
 }
-
-/// Rounds money to 2 decimals (piastres) so 0.1 + 0.2 shows as 0.3.
-double _round(double value) => (value * 100).roundToDouble() / 100;

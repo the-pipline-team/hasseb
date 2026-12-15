@@ -34,11 +34,13 @@ Map<String, dynamic> realResponse() => {
 };
 
 /// Fake server. Give it [json] to answer 200, or [error] to fail.
+/// [calls] counts requests, to prove when no request was made.
 class FakeAdapter implements HttpClientAdapter {
   FakeAdapter({this.json, this.error});
 
   final Object? json;
   final DioExceptionType? error;
+  int calls = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -46,6 +48,7 @@ class FakeAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    calls++;
     if (error != null) {
       throw DioException(requestOptions: options, type: error!);
     }
@@ -62,12 +65,48 @@ class FakeAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-Future<CurrencyService> service({Object? json, DioExceptionType? error}) async {
+/// Storage whose cache writes always fail (a full or broken disk).
+class FailingCacheStorage extends StorageService {
+  FailingCacheStorage(super.prefs);
+
+  @override
+  Future<void> cacheRates(Iterable<CurrencyRate> newRates) async =>
+      throw const AppException(AppErrorCode.storageWrite, 'disk full');
+}
+
+late FakeAdapter adapter;
+
+/// Builds the service with a fake server, an optional pre-filled cache,
+/// and optionally a storage whose cache writes fail.
+Future<CurrencyService> service({
+  Object? json,
+  DioExceptionType? error,
+  List<CurrencyRate> cached = const [],
+  bool failingCache = false,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final storage = await StorageService.create();
-  final dio = Dio()..httpClientAdapter = FakeAdapter(json: json, error: error);
-  return CurrencyService(storage, dio: dio);
+  await storage.cacheRates(cached);
+  final prefs = await SharedPreferences.getInstance();
+  adapter = FakeAdapter(json: json, error: error);
+  final dio = Dio()..httpClientAdapter = adapter;
+  return CurrencyService(
+    failingCache ? FailingCacheStorage(prefs) : storage,
+    dio: dio,
+  );
 }
+
+/// A USD quote at [time] with an easy-to-spot test rate.
+CurrencyRate usdAt(DateTime time, {double rate = 50}) =>
+    CurrencyRate(currencyCode: 'USD', rate: rate, timestamp: time);
+
+/// The recorded response with a different publish time.
+Map<String, dynamic> responseAt(DateTime time) =>
+    realResponse()
+      ..['time_last_update_unix'] = time.millisecondsSinceEpoch ~/ 1000;
+
+Matcher throwsCode(AppErrorCode code) =>
+    throwsA(isA<AppException>().having((e) => e.code, 'code', code));
 
 void main() {
   group('parseRates', () {
@@ -116,20 +155,31 @@ void main() {
       expectMalformed(realResponse()..['base_code'] = 'USD');
     });
 
-    test('rejects a zero, negative, missing or out-of-range rate', () {
+    test('a bad rate skips only that currency', () {
       for (final bad in [0, -1, 'abc', null, 5e-324, 1e9]) {
         final json = realResponse();
         (json['rates'] as Map)['USD'] = bad;
-        expectMalformed(json);
+        final codes = CurrencyService.parseRates(json)
+            .map((r) => r.currencyCode);
+        expect(codes, ['EUR', 'SAR', 'AED', 'GBP'], reason: 'USD = $bad');
       }
     });
 
-    test('rejects a timestamp far in the future', () {
+    test('no valid rate at all → malformed', () {
+      expectMalformed(realResponse()..['rates'] = <String, dynamic>{});
+    });
+
+    test('rejects a broken timestamp before building a date', () {
       final future = DateTime.now().add(const Duration(days: 30));
-      expectMalformed(
-        realResponse()
-          ..['time_last_update_unix'] = future.millisecondsSinceEpoch ~/ 1000,
-      );
+      for (final bad in [
+        future.millisecondsSinceEpoch ~/ 1000, // in the future
+        10000000000000, // would crash DateTime with a RangeError
+        0, // 1970
+        -1, // 1969
+        '1797292951', // a string, not a number
+      ]) {
+        expectMalformed(realResponse()..['time_last_update_unix'] = bad);
+      }
     });
   });
 
@@ -148,15 +198,11 @@ void main() {
     test(
       'offline with a cached rate → cached rate with its real time',
       () async {
-        final saved = CurrencyRate(
-          currencyCode: 'USD',
-          rate: 50,
-          timestamp: DateTime.utc(2026, 12, 1),
+        final saved = usdAt(DateTime.utc(2026, 12, 1));
+        final currency = await service(
+          error: DioExceptionType.connectionError,
+          cached: [saved],
         );
-        final currency = await service(error: DioExceptionType.connectionError);
-        final prefs = await SharedPreferences.getInstance();
-        await StorageService(prefs).cacheRate(saved);
-
         final quote = await currency.getRate('USD');
         expect(quote.isCached, isTrue);
         expect(quote.rate, saved);
@@ -167,13 +213,84 @@ void main() {
       final currency = await service(error: DioExceptionType.connectionError);
       expect(
         () => currency.getRate('USD'),
-        throwsA(
-          isA<AppException>().having(
-            (e) => e.code,
-            'code',
-            AppErrorCode.rateUnavailable,
-          ),
-        ),
+        throwsCode(AppErrorCode.rateUnavailable),
+      );
+    });
+
+    test('cached quote from the last 24 h → used with no request', () async {
+      final recent = usdAt(
+        DateTime.now().toUtc().subtract(const Duration(hours: 2)),
+      );
+      final currency = await service(json: realResponse(), cached: [recent]);
+      final quote = await currency.getRate('USD');
+      expect(quote.rate, recent);
+      expect(quote.isCached, isTrue);
+      expect(adapter.calls, 0);
+    });
+
+    test('older live answer never beats a newer cached quote', () async {
+      final old = DateTime.utc(2026, 12, 1);
+      final newerCache = usdAt(old.add(const Duration(seconds: 1)));
+      final currency = await service(
+        json: responseAt(old),
+        cached: [newerCache],
+      );
+      final quote = await currency.getRate('USD');
+      expect(quote.rate, newerCache);
+      expect(quote.isCached, isTrue);
+    });
+
+    test('newer live answer beats an older cached quote', () async {
+      final old = DateTime.utc(2026, 12, 1);
+      final olderCache = usdAt(old.subtract(const Duration(seconds: 1)));
+      final currency = await service(
+        json: responseAt(old),
+        cached: [olderCache],
+      );
+      final quote = await currency.getRate('USD');
+      expect(quote.isCached, isFalse);
+      expect(quote.rate.rate, closeTo(54.2564, 0.0001));
+    });
+
+    test('malformed response with a cache → cached quote', () async {
+      final saved = usdAt(DateTime.utc(2026, 12, 1));
+      for (final bad in [
+        '<html>captive portal</html>',
+        realResponse()..['result'] = 'error',
+        realResponse()..['time_last_update_unix'] = 10000000000000,
+        realResponse()..['time_last_update_unix'] = 0,
+      ]) {
+        final currency = await service(json: bad, cached: [saved]);
+        final quote = await currency.getRate('USD');
+        expect(quote.rate, saved, reason: '$bad');
+        expect(quote.isCached, isTrue);
+      }
+    });
+
+    test('malformed response with empty cache → rateUnavailable', () async {
+      final currency = await service(
+        json: realResponse()..['time_last_update_unix'] = 10000000000000,
+      );
+      expect(
+        () => currency.getRate('USD'),
+        throwsCode(AppErrorCode.rateUnavailable),
+      );
+    });
+
+    test('cache write fails → live rate is still returned', () async {
+      final currency = await service(json: realResponse(), failingCache: true);
+      final quote = await currency.getRate('USD');
+      expect(quote.isCached, isFalse);
+    });
+
+    test('API drops GBP → USD still works, GBP is unavailable', () async {
+      final json = realResponse();
+      (json['rates'] as Map).remove('GBP');
+      final currency = await service(json: json);
+      expect((await currency.getRate('USD')).isCached, isFalse);
+      expect(
+        () => currency.getRate('GBP'),
+        throwsCode(AppErrorCode.rateUnavailable),
       );
     });
 

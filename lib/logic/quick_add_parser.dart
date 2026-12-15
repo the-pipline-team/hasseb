@@ -21,6 +21,7 @@ class QuickAddResult {
     required this.title,
     required this.amount,
     required this.category,
+    this.needsReview = false,
   });
 
   final String title;
@@ -29,39 +30,78 @@ class QuickAddResult {
   /// `null` when no keyword matched.
   final ExpenseCategory? category;
 
+  /// True when something looks doubtful (see [parseQuickAdd]), so the user
+  /// must check the pre-filled form before saving.
+  final bool needsReview;
+
   /// True when the expense can be saved straight away without the form.
-  /// A second number in the title ("2 coffee 15") means we are not sure
-  /// which number is the amount, so the user must check it in the form.
-  bool get isComplete =>
-      title.isNotEmpty && category != null && !title.contains(RegExp(r'\d'));
+  bool get isComplete => title.isNotEmpty && category != null && !needsReview;
 }
 
-/// Reads [input]. Returns `null` when there is no valid amount above 0.
+/// Reads [input]. Returns `null` when there is no usable amount: no number,
+/// a negative number, less than 0.01 or more than [maxQuickAddAmount].
+///
+/// RULE: when in doubt, open the form. A wrong amount saved silently is
+/// worse than one extra tap.
 QuickAddResult? parseQuickAdd(String input) {
   // Remove a thousands comma only between digit groups: "1,500" → "1500".
   // "12,50" keeps its comma, so it is never misread as 1250.
   final text = normalizeDigits(input)
       .replaceAll(RegExp(r'(?<=\d),(?=\d{3}(?!\d))'), '');
 
-  final match = RegExp(r'\d+(\.\d+)?').firstMatch(text);
+  // "35", "35.5" or ".5".
+  final match = RegExp(r'\d+(\.\d+)?|\.\d+').firstMatch(text);
   if (match == null) return null;
 
-  final amount = double.parse(match.group(0)!);
-  if (amount <= 0 || amount > maxQuickAddAmount) return null;
+  // A minus sign at the start or after a space means a negative amount
+  // ("-35 lunch", "lunch -35"). In "bus-35" the dash is only a separator.
+  if (match.start > 0 && text[match.start - 1] == '-') {
+    if (match.start == 1 || text[match.start - 2].trim().isEmpty) return null;
+  }
+
+  final number = match.group(0)!;
+  final amount = double.parse(number);
+  if (amount < 0.01 || amount > maxQuickAddAmount) return null;
 
   // The title is everything except the number. Extra spaces and leftover
   // separators at the ends are removed: "bus-35" → "bus".
   final title = text
       .replaceRange(match.start, match.end, ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
-      .replaceAll(RegExp(r'^[\s\-+:=]+|[\s\-+:=]+$'), '');
+      .replaceAll(RegExp(r'^[\s\-+:=.,]+|[\s\-+:=.,]+$'), '');
+
+  // Doubtful cases → the form opens instead of saving:
+  final decimals = number.contains('.') ? number.split('.').last.length : 0;
+  final needsReview =
+      decimals > 2 || // "12.345" is not a whole number of piastres
+      !_lettersOnly.hasMatch(title) || // "lunch $", "lunch %", "coffee 15"
+      _mentionsForeignCurrency(title); // "coffee usd", "بالدولار"
 
   return QuickAddResult(
     title: title,
     amount: amount,
     category: guessCategory(title),
+    needsReview: needsReview,
   );
 }
+
+/// Letters (any language) and spaces only. `unicode: true` is required,
+/// otherwise Dart reads `\p{L}` as the plain letters "p{L}".
+final RegExp _lettersOnly = RegExp(r'^[\p{L}\s]+$', unicode: true);
+
+/// Quick Add saves EGP only. Any sign of another currency → form, where P5
+/// can choose the currency and get a real rate.
+/// Matches anywhere in the word, so "dollars" and "بالدولار" are caught too.
+bool _mentionsForeignCurrency(String title) {
+  final lower = title.toLowerCase();
+  return _currencyWords.any(lower.contains);
+}
+
+const List<String> _currencyWords = [
+  'usd', 'eur', 'gbp', 'sar', 'aed', //
+  'dollar', 'euro', 'riyal', 'dirham', 'sterling', //
+  'دولار', 'يورو', 'ريال', 'درهم', 'استرليني',
+];
 
 /// Blocks typos like "lunch 350000000". P5's form allows anything valid.
 const double maxQuickAddAmount = 1000000;

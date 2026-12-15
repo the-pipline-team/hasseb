@@ -60,11 +60,49 @@ void main() {
     expect(result.isComplete, isFalse);
   });
 
+  test('leading dot: "lunch .5" and Arabic "قهوة ٫٥" → 0.5', () {
+    expect(parseQuickAdd('lunch .5')!.amount, 0.5);
+    expect(parseQuickAdd('قهوة ٫٥')!.amount, 0.5);
+  });
+
+  test('doubtful input → amount found but the form must open', () {
+    // Each row: input → expected amount. None may be saved directly.
+    const doubtful = {
+      'lunch \$35': 35.0, // foreign currency sign
+      'coffee 35 usd': 35.0, // foreign currency code
+      'coffee 35 USD': 35.0, // case does not matter
+      'coffee 35 dollars': 35.0, // plural
+      'lunch 35 بالدولار': 35.0, // Arabic with prefix
+      'lunch 12.345': 12.345, // more than 2 decimals
+      'lunch 1.2,345': 1.2345, // broken grouping
+      'lunch 1.2,300': 1.23, // broken grouping, trailing zeros
+      'lunch 35%': 35.0, // percent sign
+    };
+    doubtful.forEach((input, amount) {
+      final result = parseQuickAdd(input);
+      expect(result, isNotNull, reason: input);
+      expect(result!.amount, amount, reason: input);
+      expect(result.isComplete, isFalse, reason: input);
+    });
+  });
+
+  test('normal decimals stay complete: "lunch 1.15"', () {
+    // 1.15 * 100 is 114.999... as a double; decimals are counted on the text.
+    expect(parseQuickAdd('lunch 1.15')!.isComplete, isTrue);
+    expect(parseQuickAdd('lunch 35.')!.title, 'lunch');
+  });
+
   test('no valid amount → null', () {
     expect(parseQuickAdd('lunch'), isNull);
     expect(parseQuickAdd(''), isNull);
     expect(parseQuickAdd('lunch 0'), isNull);
     expect(parseQuickAdd('lunch 99999999'), isNull);
+    expect(parseQuickAdd('lunch 0.004'), isNull); // less than 1 piastre
+  });
+
+  test('negative amount → null', () {
+    expect(parseQuickAdd('lunch -35'), isNull);
+    expect(parseQuickAdd('-35 lunch'), isNull);
   });
 
   test('hyphen separator: "bus-35"', () {
