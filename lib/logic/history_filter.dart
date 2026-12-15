@@ -17,6 +17,12 @@
 // - An ID that appears twice: the first record wins, before the month
 //   filter (unique_expenses.dart, the same rule as Home and Statistics).
 //
+// EFFICIENCY (two stages): [HistoryMonth.of] does the heavy work ONCE per
+// expense list and month: duplicate check over the whole history, month
+// filter, sort, and search normalization of every title and note.
+// [filterMonth] runs per keystroke / category tap / "load more" and only
+// compares prepared strings: no sort, no normalizing, no full-history pass.
+//
 // PURE DART: no Flutter or Riverpod imports.
 
 import '../core/utils/date_cycle_utils.dart';
@@ -128,20 +134,70 @@ class ExpensePage {
   bool get isEmpty => items.isEmpty;
 }
 
-/// Applies [filter] to [expenses] and returns the loaded pages.
-ExpensePage filterExpenses(List<Expense> expenses, HistoryFilter filter) {
-  final needle = normalizeSearch(filter.query.trim());
-  final matches = <Expense>[];
-  for (final expense in uniqueById(expenses)) {
-    final local = expense.date.toLocal();
-    if (local.year != filter.year || local.month != filter.month) continue;
-    if (filter.category != null && expense.category != filter.category) {
-      continue;
-    }
-    if (needle.isNotEmpty && !_matches(expense, needle)) continue;
-    matches.add(expense);
+/// One calendar month of expenses, prepared for fast filtering: duplicates
+/// removed (first record wins), newest first, and each title and note
+/// already normalized for search. Build it once per expense list and month
+/// (the provider recomputes it only when the list or the month changes),
+/// then call [filterMonth] for every search, category or page change.
+class HistoryMonth {
+  HistoryMonth._(this.year, this.month, this._items, this._searchText);
+
+  /// Prepares [year]-[month] (local calendar month) from [expenses].
+  factory HistoryMonth.of(List<Expense> expenses, int year, int month) {
+    final items = [
+      for (final expense in uniqueById(expenses))
+        if (_inMonth(expense, year, month)) expense,
+    ]..sort(newestFirst);
+    return HistoryMonth._(year, month, List.unmodifiable(items), [
+      for (final expense in items)
+        (
+          normalizeSearch(expense.title),
+          expense.note == null ? null : normalizeSearch(expense.note!),
+        ),
+    ]);
   }
-  matches.sort(newestFirst);
+
+  final int year;
+  final int month;
+
+  /// The month's expenses, newest first.
+  List<Expense> get items => _items;
+  final List<Expense> _items;
+  final List<(String title, String? note)> _searchText;
+}
+
+bool _inMonth(Expense expense, int year, int month) {
+  final local = expense.date.toLocal();
+  return local.year == year && local.month == month;
+}
+
+/// Applies [filter]'s search, category and pages to a prepared [prepared]
+/// month. [filter]'s year and month must match [prepared] (asserted).
+ExpensePage filterMonth(HistoryMonth prepared, HistoryFilter filter) {
+  assert(
+    prepared.year == filter.year && prepared.month == filter.month,
+    'HistoryMonth ${prepared.year}-${prepared.month} used for '
+    '${filter.year}-${filter.month}',
+  );
+  final needle = normalizeSearch(filter.query.trim());
+  final category = filter.category;
+  final List<Expense> matches;
+  if (needle.isEmpty && category == null) {
+    matches = prepared._items; // already sorted and unmodifiable
+  } else {
+    matches = <Expense>[];
+    for (var i = 0; i < prepared._items.length; i++) {
+      final expense = prepared._items[i];
+      if (category != null && expense.category != category) continue;
+      if (needle.isNotEmpty) {
+        final (title, note) = prepared._searchText[i];
+        if (!title.contains(needle) && !(note?.contains(needle) ?? false)) {
+          continue;
+        }
+      }
+      matches.add(expense);
+    }
+  }
 
   final shown = (filter.pages * historyPageSize).clamp(0, matches.length);
   return ExpensePage(
@@ -150,6 +206,12 @@ ExpensePage filterExpenses(List<Expense> expenses, HistoryFilter filter) {
     hasMore: shown < matches.length,
   );
 }
+
+/// Applies [filter] to [expenses] and returns the loaded pages.
+/// Convenience for one-off use and tests; screens should keep a
+/// [HistoryMonth] and call [filterMonth] so typing stays cheap.
+ExpensePage filterExpenses(List<Expense> expenses, HistoryFilter filter) =>
+    filterMonth(HistoryMonth.of(expenses, filter.year, filter.month), filter);
 
 /// Expenses dated on the local day of [today], newest first. Duplicated IDs
 /// are shown once. Used by Home's "today" list.
@@ -179,7 +241,3 @@ String normalizeSearch(String text) =>
         .replaceAll('ـ', ''); // tatweel
 
 final RegExp _alefVariants = RegExp('[أإآ]'); // compiled once
-
-bool _matches(Expense expense, String needle) =>
-    normalizeSearch(expense.title).contains(needle) ||
-    normalizeSearch(expense.note ?? '').contains(needle);

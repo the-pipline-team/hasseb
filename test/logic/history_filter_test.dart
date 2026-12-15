@@ -3,6 +3,8 @@
 // Owner: P2 — Logic and Networking (task P2-T3 / P2-T5)
 // Filter reset, pagination without duplicates, calendar months, search.
 
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hasseb/enums/category.dart';
 import 'package:hasseb/enums/wallet.dart';
@@ -171,6 +173,101 @@ void main() {
         exp(DateTime(2028, 3, 6), id: 'tomorrow'),
       ], today);
       expect(list.map((e) => e.id), ['evening', 'morning']);
+    });
+  });
+
+  group('two-stage filtering gives exactly the old results', () {
+    // The algorithm before HistoryMonth, kept as the reference.
+    ExpensePage reference(List<Expense> all, HistoryFilter f) {
+      final needle = normalizeSearch(f.query.trim());
+      final seen = <String>{};
+      final matches = <Expense>[];
+      for (final e in all) {
+        if (!seen.add(e.id)) continue;
+        final d = e.date.toLocal();
+        if (d.year != f.year || d.month != f.month) continue;
+        if (f.category != null && e.category != f.category) continue;
+        if (needle.isNotEmpty &&
+            !normalizeSearch(e.title).contains(needle) &&
+            !normalizeSearch(e.note ?? '').contains(needle)) {
+          continue;
+        }
+        matches.add(e);
+      }
+      matches.sort(newestFirst);
+      final shown = (f.pages * historyPageSize).clamp(0, matches.length);
+      return ExpensePage(
+        items: matches.take(shown).toList(),
+        totalMatches: matches.length,
+        hasMore: shown < matches.length,
+      );
+    }
+
+    final random = Random(7);
+    const titles = ['قهوة', 'قهوه', 'Lunch', 'أكل', 'اكل', 'Uber ٣٥', 'bus'];
+    final all = [
+      for (var i = 0; i < 2000; i++)
+        exp(
+          DateTime(
+            2028,
+            1 + random.nextInt(4),
+            1 + random.nextInt(28),
+            random.nextInt(24),
+            random.nextInt(60),
+          ),
+          // ~5% duplicate IDs, the same ID in different months
+          id: 'id-${random.nextInt(1900)}',
+          title: titles[random.nextInt(titles.length)],
+          category: ExpenseCategory
+              .values[random.nextInt(ExpenseCategory.values.length)],
+          note: random.nextBool() ? null : 'note ${titles[random.nextInt(7)]}',
+        ),
+    ];
+
+    test('2,000 expenses, every month × query × category × pages', () {
+      for (final month in [1, 2, 3, 4, 5]) {
+        final prepared = HistoryMonth.of(all, 2028, month);
+        for (final query in ['', 'قهوة', 'اكل', '35', 'NOTE', 'zzz', ' bus ']) {
+          for (final category in [null, ...ExpenseCategory.values]) {
+            for (final pages in [1, 2, 9]) {
+              final f = HistoryFilter(
+                year: 2028,
+                month: month,
+                query: query,
+                category: category,
+                pages: pages,
+              );
+              final want = reference(all, f);
+              for (final got in [
+                filterMonth(prepared, f),
+                filterExpenses(all, f),
+              ]) {
+                expect(got.items, want.items, reason: '$f');
+                expect(got.totalMatches, want.totalMatches, reason: '$f');
+                expect(got.hasMore, want.hasMore, reason: '$f');
+              }
+            }
+          }
+        }
+      }
+    });
+
+    test('a prepared month for another month is a programming error', () {
+      final prepared = HistoryMonth.of(all, 2028, 1);
+      expect(
+        () => filterMonth(prepared, const HistoryFilter(year: 2028, month: 2)),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('the prepared month cannot be changed by callers', () {
+      final prepared = HistoryMonth.of(all, 2028, 1);
+      expect(() => prepared.items.clear(), throwsUnsupportedError);
+      final page = filterMonth(
+        prepared,
+        const HistoryFilter(year: 2028, month: 1),
+      );
+      expect(() => page.items.clear(), throwsUnsupportedError);
     });
   });
 }
