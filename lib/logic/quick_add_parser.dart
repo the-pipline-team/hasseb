@@ -8,8 +8,11 @@
 //   "اوبر ١٢٠"      → title "اوبر",   amount 120, category transport
 //   "gift 50"      → title "gift",   amount 50,  category null (unknown)
 //
-// If the category is unknown or the title is empty, P4 opens the full
-// Add/Edit form pre-filled with what we found (isComplete == false).
+// If the category is unknown, the title is empty, or anything about the
+// amount is doubtful (needsReview, see parseQuickAdd), P4 opens the full
+// Add/Edit form pre-filled with what we found and the original text
+// (isComplete == false). Only a clean "<words> <amount>" or
+// "<amount> <words>" line in EGP can be saved straight away.
 //
 // PURE DART: no Flutter imports.
 
@@ -22,6 +25,7 @@ class QuickAddResult {
     required this.amount,
     required this.category,
     this.needsReview = false,
+    this.input = '',
   });
 
   final String title;
@@ -34,6 +38,10 @@ class QuickAddResult {
   /// must check the pre-filled form before saving.
   final bool needsReview;
 
+  /// The text exactly as the user typed it, so the form can show it next to
+  /// the guessed amount when [needsReview] is true.
+  final String input;
+
   /// True when the expense can be saved straight away without the form.
   bool get isComplete => title.isNotEmpty && category != null && !needsReview;
 }
@@ -43,47 +51,100 @@ class QuickAddResult {
 ///
 /// RULE: when in doubt, open the form. A wrong amount saved silently is
 /// worse than one extra tap.
+///
+/// The amount is checked AS TYPED, before anything is cleaned up, so the
+/// evidence of a doubtful amount is never removed first (audit A2):
+/// - it must stand alone: start/space before it ("bus-35" is the one
+///   allowed joined form), end/space after it. "lunch.35", "35k", "35%",
+///   "\$35", "lunch:-35", "lunch --35" → review;
+/// - it must be well formed: "1,500", "1,000.50", "0.5", ".5" are; "0,500",
+///   ",5", "12,50", "12.345", "35." are not → review;
+/// - only one number, and words on one side only: "2 coffee 15",
+///   "lunch 35 CAD", "coffee 35 bucks" → review;
+/// - the title must be letters only after the amount is removed:
+///   "lunch - 35" leaves "lunch -" → review;
+/// - a foreign currency word (tatweel ignored: "ريـال") → review.
 QuickAddResult? parseQuickAdd(String input) {
-  // Remove a thousands comma only between digit groups: "1,500" → "1500".
-  // "12,50" keeps its comma, so it is never misread as 1250.
-  final text = normalizeDigits(input)
-      .replaceAll(RegExp(r'(?<=\d),(?=\d{3}(?!\d))'), '');
+  final text = normalizeDigits(input);
 
-  // "35", "35.5" or ".5".
-  final match = RegExp(r'\d+(\.\d+)?|\.\d+').firstMatch(text);
-  if (match == null) return null;
+  // Every run of digits with the dots and commas joined to it.
+  final runs = _numberRun.allMatches(text).toList();
+  if (runs.isEmpty) return null;
+  final run = runs.first;
+  final token = run.group(0)!;
+
+  final before = run.start > 0 ? text[run.start - 1] : null;
+  final beforeBefore = run.start > 1 ? text[run.start - 2] : null;
+  final after = run.end < text.length ? text[run.end] : null;
 
   // A minus sign at the start or after a space means a negative amount
   // ("-35 lunch", "lunch -35"). In "bus-35" the dash is only a separator.
-  if (match.start > 0 && text[match.start - 1] == '-') {
-    if (match.start == 1 || text[match.start - 2].trim().isEmpty) return null;
+  if (before == '-' && (beforeBefore == null || _isSpace(beforeBefore))) {
+    return null;
+  }
+  final joinedHyphen =
+      before == '-' && beforeBefore != null && _isLetter(beforeBefore);
+
+  final amount = _lenientAmount(token);
+  if (amount == null || amount < 0.01 || amount > maxQuickAddAmount) {
+    return null;
   }
 
-  final number = match.group(0)!;
-  final amount = double.parse(number);
-  if (amount < 0.01 || amount > maxQuickAddAmount) return null;
-
-  // The title is everything except the number. Extra spaces and leftover
-  // separators at the ends are removed: "bus-35" → "bus".
+  // The title is the text without the amount (and without the "bus-35"
+  // dash). Nothing else is stripped: leftover symbols must stay visible to
+  // the letters-only check below.
+  final cutStart = joinedHyphen ? run.start - 1 : run.start;
   final title = text
-      .replaceRange(match.start, match.end, ' ')
+      .replaceRange(cutStart, run.end, ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
-      .replaceAll(RegExp(r'^[\s\-+:=.,]+|[\s\-+:=.,]+$'), '');
+      .trim();
 
-  // Doubtful cases → the form opens instead of saving:
-  final decimals = number.contains('.') ? number.split('.').last.length : 0;
+  final cleanStart = before == null || _isSpace(before) || joinedHyphen;
+  final cleanEnd = after == null || _isSpace(after);
+  final wordsBefore = _anyLetter.hasMatch(text.substring(0, cutStart));
+  final wordsAfter = _anyLetter.hasMatch(text.substring(run.end));
+
   final needsReview =
-      decimals > 2 || // "12.345" is not a whole number of piastres
-      !_lettersOnly.hasMatch(title) || // "lunch $", "lunch %", "coffee 15"
-      _mentionsForeignCurrency(title); // "coffee usd", "بالدولار"
+      !cleanStart ||
+      !cleanEnd ||
+      !_wellFormed.hasMatch(token) ||
+      runs.length > 1 ||
+      (wordsBefore && wordsAfter) ||
+      !_lettersOnly.hasMatch(title) ||
+      _mentionsForeignCurrency(title);
 
   return QuickAddResult(
     title: title,
     amount: amount,
     category: guessCategory(title),
     needsReview: needsReview,
+    input: input,
   );
 }
+
+/// Digits plus any dots and commas joined to them: "35", "1,500", ".5",
+/// "1.2,345", "35.", ",5".
+final RegExp _numberRun = RegExp(r'[\d.,]*\d[\d.,]*');
+
+/// A well-formed EGP amount: a whole number with no leading zero (or 0),
+/// or 1–3 digits then ",000" groups, then up to 2 decimals; or ".5"/".25".
+final RegExp _wellFormed = RegExp(
+  r'^(?:(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d{1,2})?|\.\d{1,2})$',
+);
+
+/// Best guess at the amount, even when the token is not well formed, so the
+/// form opens pre-filled. A comma is removed only between digit groups:
+/// "1,500" → 1500, while "12,50" stays "12" (never misread as 1250).
+double? _lenientAmount(String token) {
+  final cleaned = token.replaceAll(RegExp(r'(?<=\d),(?=\d{3}(?!\d))'), '');
+  final match = RegExp(r'\d+(\.\d+)?|\.\d+').firstMatch(cleaned);
+  return match == null ? null : double.parse(match.group(0)!);
+}
+
+bool _isSpace(String char) => char.trim().isEmpty;
+bool _isLetter(String char) => _anyLetter.hasMatch(char);
+
+final RegExp _anyLetter = RegExp(r'\p{L}', unicode: true);
 
 /// Letters (any language) and spaces only. `unicode: true` is required,
 /// otherwise Dart reads `\p{L}` as the plain letters "p{L}".
@@ -92,15 +153,17 @@ final RegExp _lettersOnly = RegExp(r'^[\p{L}\s]+$', unicode: true);
 /// Quick Add saves EGP only. Any sign of another currency → form, where P5
 /// can choose the currency and get a real rate.
 /// Matches anywhere in the word, so "dollars" and "بالدولار" are caught too.
+/// Tatweel (ـ, U+0640) is removed first: "ريـال" → "ريال".
 bool _mentionsForeignCurrency(String title) {
-  final lower = title.toLowerCase();
+  final lower = title.toLowerCase().replaceAll('\u0640', '');
   return _currencyWords.any(lower.contains);
 }
 
 const List<String> _currencyWords = [
-  'usd', 'eur', 'gbp', 'sar', 'aed', //
-  'dollar', 'euro', 'riyal', 'dirham', 'sterling', //
-  'دولار', 'يورو', 'ريال', 'درهم', 'استرليني',
+  'usd', 'eur', 'gbp', 'sar', 'aed', 'kwd', 'qar', 'cad', 'aud', 'chf', //
+  'dollar', 'euro', 'riyal', 'dirham', 'sterling', 'pound sterling', //
+  'buck', 'quid', //
+  'دولار', 'يورو', 'ريال', 'درهم', 'استرليني', 'دينار',
 ];
 
 /// Blocks typos like "lunch 350000000". P5's form allows anything valid.

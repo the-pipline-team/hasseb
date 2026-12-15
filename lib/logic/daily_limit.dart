@@ -16,13 +16,16 @@
 //
 // Every amount uses `amountInEgp`, never the original foreign amount.
 //
-// ROUNDING: dailyTarget is rounded first and availableNow is computed from
-// that rounded value, so "target - spent today" on screen always equals
-// "available". P4: display these fields as they are, never recompute them.
+// ROUNDING (audit A9): all sums are done in WHOLE PIASTRES (int), never in
+// doubles. Each expense is rounded to piastres once, when it is added up.
+// Days before today and today are summed separately, so adding an expense
+// today can never move dailyTarget by a piastre. availableNow is the
+// displayed target minus the displayed spentToday, so "target - spent today"
+// on screen always equals "available". P4: display these fields as they
+// are, never recompute them.
 // PURE DART: no Flutter or Riverpod imports.
 
 import '../core/utils/date_cycle_utils.dart';
-import '../models/currency_rate.dart';
 import '../models/expense.dart';
 
 /// The result shown on the Home card.
@@ -62,30 +65,43 @@ DailyLimit calculateDailyLimit({
   required List<Expense> expenses,
   required DateTime today,
 }) {
-  var cycleSpent = 0.0;
-  var spentToday = 0.0;
+  var priorPiastres = 0; // this cycle, before today
+  var todayPiastres = 0;
 
   final todayDate = dateOnly(today);
   for (final expense in expenses) {
     if (!isInCycle(expense.date, today, allowanceDay)) continue;
-    if (dateOnly(expense.date).isAfter(todayDate)) continue; // not spent yet
-    cycleSpent += expense.amountInEgp;
-    if (isSameDay(expense.date, today)) spentToday += expense.amountInEgp;
+    final day = dateOnly(expense.date);
+    if (day.isAfter(todayDate)) continue; // not spent yet
+    final piastres = _toPiastres(expense.amountInEgp);
+    if (day.isAtSameMomentAs(todayDate)) {
+      todayPiastres += piastres;
+    } else {
+      priorPiastres += piastres;
+    }
   }
 
+  final budgetPiastres = _toPiastres(monthlyBudget);
   final daysLeft = daysLeftInCycle(today, allowanceDay);
-  final remainingAtDawn = monthlyBudget - (cycleSpent - spentToday);
-  final dailyTarget = CurrencyRate.roundMoney(
-    remainingAtDawn > 0 ? remainingAtDawn / daysLeft : 0.0,
-  );
+  final dawnPiastres = budgetPiastres - priorPiastres;
+  // Round half up in integers: (2a + b) ~/ 2b == round(a / b) for a, b > 0.
+  final targetPiastres = dawnPiastres > 0
+      ? (2 * dawnPiastres + daysLeft) ~/ (2 * daysLeft)
+      : 0;
+  final cyclePiastres = priorPiastres + todayPiastres;
 
   return DailyLimit(
-    cycleSpent: CurrencyRate.roundMoney(cycleSpent),
-    spentToday: CurrencyRate.roundMoney(spentToday),
-    remainingAtDawn: CurrencyRate.roundMoney(remainingAtDawn),
-    remainingInCycle: CurrencyRate.roundMoney(monthlyBudget - cycleSpent),
+    cycleSpent: _toEgp(cyclePiastres),
+    spentToday: _toEgp(todayPiastres),
+    remainingAtDawn: _toEgp(dawnPiastres),
+    remainingInCycle: _toEgp(budgetPiastres - cyclePiastres),
     daysLeft: daysLeft,
-    dailyTarget: dailyTarget,
-    availableNow: CurrencyRate.roundMoney(dailyTarget - spentToday),
+    dailyTarget: _toEgp(targetPiastres),
+    availableNow: _toEgp(targetPiastres - todayPiastres),
   );
 }
+
+/// EGP → whole piastres, rounded half away from zero (0.125 → 13).
+int _toPiastres(double egp) => (egp * 100).round();
+
+double _toEgp(int piastres) => piastres / 100;

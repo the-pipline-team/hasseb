@@ -191,5 +191,34 @@ void main() {
       final result = calc([egp(0.1, march1), egp(0.2, march1)]);
       expect(result.spentToday, 0.3);
     });
+
+    // Security audit #1, A9.
+    test('spending today never moves the target by a piastre', () {
+      final march30 = DateTime(2028, 3, 30);
+      DailyLimit run(List<Expense> today) => calculateDailyLimit(
+        monthlyBudget: 200,
+        allowanceDay: 1,
+        expenses: [egp(100.05, DateTime(2028, 3, 29)), ...today],
+        today: march30,
+      );
+      final before = run([]);
+      final after = run([egp(35, march30)]);
+      expect(before.dailyTarget, 49.98);
+      expect(after.dailyTarget, 49.98);
+      expect(after.remainingAtDawn, 99.95);
+    });
+
+    test('displayed target - displayed spent == displayed available', () {
+      final today = DateTime(2028, 3, 31); // last day → 1 day left
+      final result = calculateDailyLimit(
+        monthlyBudget: 1,
+        allowanceDay: 1,
+        expenses: [egp(0.125, today)],
+        today: today,
+      );
+      expect(result.dailyTarget, 1);
+      expect(result.spentToday, 0.13);
+      expect(result.availableNow, 0.87);
+    });
   });
 }

@@ -130,4 +130,55 @@ void main() {
     expect(result.amount, 1500);
     expect(result.isComplete, isTrue);
   });
+
+  // Security audit #1, A2: the amount is checked as typed.
+  test('ambiguous amounts → form, with the best-guess amount', () {
+    const doubtful = {
+      'lunch.35': 0.35, // dot joined to the word
+      'قهوة٫٣٥': 0.35, // Arabic decimal mark joined to the word
+      'lunch ,5': 5.0, // leading comma
+      'lunch 0,500': 500.0, // not a valid thousands group
+      'lunch - 35': 35.0, // a lone dash stays in the title
+      'lunch:-35': 35.0, // colon + dash
+      'lunch --35': 35.0, // double dash
+      'lunch 35k': 35.0, // suffix
+      'coffee 35 bucks': 35.0, // words on both sides + currency slang
+      'قهوة ٣٥ ريـال': 35.0, // tatweel inside a currency word
+      'lunch 35 CAD': 35.0, // words on both sides
+      'lunch 35.': 35.0, // trailing dot
+    };
+    doubtful.forEach((input, amount) {
+      final result = parseQuickAdd(input);
+      expect(result, isNotNull, reason: input);
+      expect(result!.amount, amount, reason: input);
+      expect(result.needsReview, isTrue, reason: input);
+      expect(result.isComplete, isFalse, reason: input);
+      expect(result.input, input, reason: 'original text kept for the form');
+    });
+  });
+
+  test('clean controls still save directly', () {
+    const clean = {
+      'bus-35': 35.0,
+      'lunch .5': 0.5,
+      'lunch 1,000.50': 1000.5,
+      'lunch 35': 35.0,
+      '35 lunch': 35.0,
+      'rent 1,500': 1500.0,
+      'lunch 0.5': 0.5,
+      'اوبر ١٢٠': 120.0,
+    };
+    clean.forEach((input, amount) {
+      final result = parseQuickAdd(input);
+      expect(result, isNotNull, reason: input);
+      expect(result!.amount, amount, reason: input);
+      expect(result.isComplete, isTrue, reason: input);
+    });
+  });
+
+  test('tatweel alone does not trigger review', () {
+    // "قـهوة" is not a currency word; it is unknown → form, but no review.
+    final result = parseQuickAdd('قـهوة 35')!;
+    expect(result.needsReview, isFalse);
+  });
 }

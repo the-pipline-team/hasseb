@@ -20,9 +20,23 @@
 //   the API only updates once a day, so asking again gives the same rate.
 // - Each currency is checked on its own: if the API drops one currency,
 //   the others still work.
+// - SECURITY (results.md §8, controls N1–N6):
+//   N1 after every request the cache is read again, so a late answer never
+//      beats a quote another request saved meanwhile;
+//   N2 calls that overlap share ONE request;
+//   N3 a CACHED quote is used only if [isValidQuote] (dated 2020…now,
+//      plausible rate). A NETWORK quote may be up to [networkClockSkew]
+//      ahead of the phone clock (a slow clock); it is returned live but
+//      only written to the cache once it passes [isValidQuote] too;
+//   N4 1 unit must be worth 1–1,000 EGP, else the quote is rejected;
+//   N5 HTTPS to one fixed URL, no redirects, status 200 only, JSON decoded
+//      here so a broken body is always `malformedResponse`;
+//   N6 error messages never contain response data, rates or user input.
 // - ATTRIBUTION (required by the API's free terms): every screen that shows
 //   a rate (P5 Add/Edit preview, P6 Settings) must show [attributionText]
 //   as a link to [attributionUrl].
+
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
@@ -31,6 +45,9 @@ import '../models/currency_rate.dart';
 import 'storage_service.dart';
 
 /// A rate plus where it came from, so the UI can say "live" or "cached".
+/// [isCached] is true when the rate was read from local storage: either
+/// within the 24 h window (no request), or because the request failed or
+/// returned an older quote, possibly days later. Show `rate.timestamp`.
 class RateQuote {
   const RateQuote(this.rate, {required this.isCached});
 
@@ -39,7 +56,18 @@ class RateQuote {
 }
 
 class CurrencyService {
-  CurrencyService(this._storage, {Dio? dio}) : _dio = dio ?? _createDio();
+  /// [adapter] and [clock] are for tests. [clock] defaults to the phone
+  /// clock. A8: tests inject only the HTTP adapter, never a whole Dio, so
+  /// no caller's base URL, query parameters, timeouts or interceptors can
+  /// reach the rate request. The client is always this service's own.
+  CurrencyService(
+    this._storage, {
+    HttpClientAdapter? adapter,
+    DateTime Function()? clock,
+  }) : _dio = _createDio(),
+       _clock = clock ?? DateTime.now {
+    if (adapter != null) _dio.httpClientAdapter = adapter;
+  }
 
   /// Foreign currencies the app offers. P5's form shows only these.
   static const List<String> supportedCodes = [
@@ -57,44 +85,91 @@ class CurrencyService {
   /// The API updates once a day, so a quote younger than this is current.
   static const Duration freshFor = Duration(hours: 24);
 
-  final StorageService _storage;
-  final Dio _dio;
-
-  static Dio _createDio() => Dio(
-    BaseOptions(
-      baseUrl: 'https://open.er-api.com/v6/',
-      connectTimeout: const Duration(seconds: 5),
-      receiveTimeout: const Duration(seconds: 5),
-    ),
+  /// N5: the one URL rates come from. Built from constants only.
+  static final Uri endpoint = Uri.parse(
+    'https://open.er-api.com/v6/latest/EGP',
   );
 
-  /// Returns the rate for [currencyCode]: live if possible, cached otherwise.
+  /// N4: 1 unit of a supported currency is worth between these many EGP.
+  /// Today's rates are about SAR 14 … GBP 70, so this leaves ~14× room both
+  /// ways. It is a plausibility limit, not a fact about the provider:
+  /// revisit it if the pound moves a lot.
+  static const double minEgpPerUnit = 1;
+  static const double maxEgpPerUnit = 1000;
+
+  /// How far ahead of the phone clock a NETWORK timestamp may be (clock
+  /// skew). Cached quotes get no such room: see [isValidQuote].
+  static const Duration networkClockSkew = Duration(days: 1);
+
+  final StorageService _storage;
+  final Dio _dio;
+  final DateTime Function() _clock;
+
+  /// N2: the request that is running now, shared by every caller.
+  Future<List<CurrencyRate>>? _inFlight;
+
+  /// Timeouts for the rate request (also asserted by tests).
+  static const Duration connectTimeout = Duration(seconds: 5);
+  static const Duration receiveTimeout = Duration(seconds: 5);
+
+  static Dio _createDio() => Dio(
+    BaseOptions(connectTimeout: connectTimeout, receiveTimeout: receiveTimeout),
+  );
+
+  /// N3: may this quote be used as a CACHED rate at [now]?
+  ///
+  /// - one of [supportedCodes] (the N4 range only fits those);
+  /// - published between 1 Jan 2020 and [now] (a cached quote "from the
+  ///   future" is never used: it could otherwise beat every real answer);
+  /// - rate inside the N4 range.
+  static bool isValidQuote(CurrencyRate quote, DateTime now) {
+    final t = quote.timestamp;
+    return supportedCodes.contains(quote.currencyCode) &&
+        !t.isBefore(_earliest) &&
+        !t.isAfter(now) &&
+        isPlausibleRate(quote.rate);
+  }
+
+  /// N4: is [egpPerUnit] inside [minEgpPerUnit]–[maxEgpPerUnit]?
+  static bool isPlausibleRate(double egpPerUnit) =>
+      egpPerUnit.isFinite &&
+      egpPerUnit >= minEgpPerUnit &&
+      egpPerUnit <= maxEgpPerUnit;
+
+  /// Returns the rate for [currencyCode], cache-first:
+  /// 1. a valid cached quote published less than 24 h ago (no request);
+  /// 2. otherwise a live request;
+  /// 3. otherwise (offline, bad answer, or an older answer) the newest
+  ///    valid cached quote. No valid quote → AppException(rateUnavailable).
+  /// Screens show `rate.timestamp` so the user sees how old the rate is.
   Future<RateQuote> getRate(String currencyCode) async {
     final code = currencyCode.trim().toUpperCase();
     if (!supportedCodes.contains(code)) {
-      throw AppException(
+      // N6: the caller's text is not echoed back.
+      throw const AppException(
         AppErrorCode.unsupportedCurrency,
-        'Currency $code is not supported',
+        'Unsupported currency code',
       );
     }
 
-    // 1. A cached quote from today's update is already the newest rate.
-    final cached = _storage.readCachedRate(code);
-    if (cached != null &&
-        DateTime.now().difference(cached.timestamp) < freshFor) {
-      return RateQuote(cached, isCached: true);
+    // 1. A valid cached quote from today's update is already the newest
+    //    rate. Fresh only if 0 ≤ age < 24 h (N3). One clock reading.
+    final before = _clock();
+    final cached = _validCached(code, before);
+    if (cached != null) {
+      final age = before.difference(cached.timestamp);
+      if (!age.isNegative && age < freshFor) {
+        return RateQuote(cached, isCached: true);
+      }
     }
 
-    // 2. Ask the API. Offline or a bad response → fall back to the cache.
+    // 2. Ask the API (N2: one shared request).
     CurrencyRate? live;
     AppException? failure;
     try {
-      final rates = await fetchRates();
-      try {
-        await _storage.cacheRates(rates);
-      } on AppException {
-        // The cache is only a backup. A failed save must not hide a live rate.
-      }
+      final rates = await (_inFlight ??= _fetchAndCache().whenComplete(
+        () => _inFlight = null,
+      ));
       for (final rate in rates) {
         if (rate.currencyCode == code) live = rate;
       }
@@ -102,30 +177,91 @@ class CurrencyService {
       failure = error;
     }
 
-    // 3. Return whichever real quote is newer. A late, older live answer
-    //    never beats a fresher cached one.
+    // 3. N1: read the cache AGAIN, with ONE new clock reading for the whole
+    //    decision. Another request may have saved a newer quote while we
+    //    waited, or Settings may have cleared it.
+    final after = _clock();
+    final latest = _validCached(code, after);
+
+    // 4. The newest timestamp wins. Equal timestamps: the live quote wins
+    //    only if it is the same quote that is stored; otherwise the stored
+    //    one wins, because P1's storage keeps it too (A6: what getRate
+    //    returns now and what an offline lookup returns later must agree).
     if (live != null &&
-        (cached == null || !cached.timestamp.isAfter(live.timestamp))) {
+        (latest == null ||
+            live.timestamp.isAfter(latest.timestamp) ||
+            live == latest)) {
       return RateQuote(live, isCached: false);
     }
-    if (cached != null) return RateQuote(cached, isCached: true);
+    if (latest != null) return RateQuote(latest, isCached: true);
     throw AppException(
       AppErrorCode.rateUnavailable,
-      'No live or cached rate for $code',
+      'No live or cached rate',
       cause: failure,
     );
+  }
+
+  /// The cached quote for [code] if it passes [isValidQuote] at [now].
+  CurrencyRate? _validCached(String code, DateTime now) {
+    final quote = _storage.readCachedRate(code);
+    return quote != null && isValidQuote(quote, now) ? quote : null;
+  }
+
+  /// One request plus one cache write, shared by overlapping callers (N2).
+  ///
+  /// A1: only quotes that are valid AS CACHE (not dated after "now") are
+  /// written. A live quote up to [networkClockSkew] ahead (a slow phone
+  /// clock) is still returned live, but it is NOT stored: storage keeps the
+  /// newest timestamp, so a future quote would replace a usable older rate
+  /// and then be unusable offline until its time comes.
+  Future<List<CurrencyRate>> _fetchAndCache() async {
+    final now = _clock();
+    final rates = await _fetch(now);
+    final storable = [
+      for (final rate in rates)
+        if (isValidQuote(rate, now)) rate,
+    ];
+    try {
+      if (storable.isNotEmpty) await _storage.cacheRates(storable);
+    } on AppException {
+      // The cache is only a backup. A failed save must not hide a live rate.
+    }
+    return rates;
   }
 
   /// Calls the API and returns every valid supported rate.
   /// Throws [AppException] with a network code on any failure.
   ///
   /// UI code should call [getRate] instead: this method skips the cache.
-  Future<List<CurrencyRate>> fetchRates() async {
-    final Object? data;
+  Future<List<CurrencyRate>> fetchRates() => _fetch(_clock());
+
+  Future<List<CurrencyRate>> _fetch(DateTime now) async {
+    final Response<String> response;
     try {
-      final response = await _dio.get<Object?>('latest/EGP');
-      data = response.data;
+      // N5: absolute URL from a constant, so an injected Dio's baseUrl
+      // cannot change it. No redirects, and only 200 counts as success.
+      // The body is read as plain text and decoded below, so a broken body
+      // never depends on Dio's JSON transformer.
+      response = await _dio.getUri<String>(
+        endpoint,
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          maxRedirects: 0,
+          receiveDataWhenStatusError: false, // keep no error bodies
+          validateStatus: (status) => status == 200,
+        ),
+      );
     } on DioException catch (error, stackTrace) {
+      // Defense in depth: if a transformer ever decodes the body, its
+      // FormatException carries the raw body, so it is never kept as cause.
+      if (error.error is FormatException) {
+        throw AppException(
+          AppErrorCode.malformedResponse,
+          'Response is not valid JSON',
+          stackTrace: stackTrace,
+        );
+      }
       throw AppException(
         _codeFor(error),
         'Rate request failed: ${error.type.name}',
@@ -133,13 +269,35 @@ class CurrencyService {
         stackTrace: stackTrace,
       );
     }
-    return parseRates(data);
+
+    // N5: the answer must come from the URL we asked, with no redirect.
+    final realUri = response.realUri;
+    if (response.isRedirect ||
+        response.redirects.isNotEmpty ||
+        realUri.scheme != 'https' ||
+        realUri.host != endpoint.host ||
+        realUri.userInfo.isNotEmpty ||
+        realUri.port != 443) {
+      throw const AppException(
+        AppErrorCode.server,
+        'Rate response came from an unexpected address',
+      );
+    }
+
+    final Object? json;
+    try {
+      json = jsonDecode(response.data ?? '');
+    } on FormatException {
+      // N6: no cause, because the FormatException carries the body.
+      throw _malformed('Response is not valid JSON');
+    }
+    return parseRates(json, now: now);
   }
 
   /// Turns the API JSON into CurrencyRate objects.
   /// Anything unexpected → AppException(malformedResponse). We never trust
-  /// data from the internet blindly.
-  static List<CurrencyRate> parseRates(Object? json) {
+  /// data from the internet blindly. [now] defaults to the phone clock.
+  static List<CurrencyRate> parseRates(Object? json, {DateTime? now}) {
     if (json is! Map<String, dynamic> ||
         json['result'] != 'success' ||
         json['base_code'] != 'EGP') {
@@ -154,10 +312,11 @@ class CurrencyService {
 
     // Check the number BEFORE building a DateTime: a huge value would crash
     // with a RangeError, and 0 or -1 would mean a fake date in 1970.
-    final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
     if (unixSeconds < _earliestUnixSeconds ||
-        unixSeconds > nowSeconds + const Duration(days: 1).inSeconds) {
-      throw _malformed('Rate timestamp is out of range: $unixSeconds');
+        unixSeconds > nowSeconds + networkClockSkew.inSeconds) {
+      // N6: fixed text, the raw number is not repeated.
+      throw _malformed('Rate timestamp is out of range');
     }
     final timestamp = DateTime.fromMillisecondsSinceEpoch(
       unixSeconds * 1000,
@@ -168,12 +327,10 @@ class CurrencyService {
     for (final code in supportedCodes) {
       final value = rates[code];
       if (value is! num || value <= 0) continue; // skip only this currency
-      // Sanity range: 1 USD/EUR/SAR/AED/GBP is worth between 0.01 and
-      // 10,000 EGP. Anything outside is a broken or tampered value.
+      // N4: outside 1–1,000 EGP per unit is a broken, flipped or tampered
+      // value. Skip only this currency.
       final egpPerUnit = 1 / value;
-      if (!egpPerUnit.isFinite || egpPerUnit < 0.01 || egpPerUnit > 10000) {
-        continue;
-      }
+      if (!isPlausibleRate(egpPerUnit)) continue;
       result.add(
         CurrencyRate(
           currencyCode: code,
@@ -189,6 +346,10 @@ class CurrencyService {
 
   /// 1 January 2020. Older quotes cannot come from today's API.
   static const int _earliestUnixSeconds = 1577836800;
+  static final DateTime _earliest = DateTime.fromMillisecondsSinceEpoch(
+    _earliestUnixSeconds * 1000,
+    isUtc: true,
+  );
 
   static AppException _malformed(String message) =>
       AppException(AppErrorCode.malformedResponse, message);

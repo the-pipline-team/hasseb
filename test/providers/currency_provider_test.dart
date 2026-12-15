@@ -1,0 +1,185 @@
+// test/providers/currency_provider_test.dart
+//
+// Owner: P2 — Logic and Networking (task P2-T4 / P2-T5)
+// currencyProvider: loading → data / error, retry, offline fallback.
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hasseb/core/errors/app_exception.dart';
+import 'package:hasseb/models/currency_rate.dart';
+import 'package:hasseb/providers/currency_provider.dart';
+import 'package:hasseb/services/currency_service.dart';
+import 'package:hasseb/services/storage_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// The recorded 15 Dec 2026 response (see currency_service_test.dart).
+Map<String, dynamic> realResponse() => {
+  'result': 'success',
+  'time_last_update_unix': 1797292951,
+  'base_code': 'EGP',
+  'rates': <String, dynamic>{
+    'USD': 0.018431,
+    'EUR': 0.017147,
+    'SAR': 0.069119,
+    'AED': 0.067691,
+    'GBP': 0.014336,
+  },
+};
+
+/// Fails while [offline] is true, otherwise answers the recorded response.
+class SwitchableAdapter implements HttpClientAdapter {
+  bool offline = false;
+  int calls = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    calls++;
+    if (offline) {
+      throw DioException(
+        requestOptions: options,
+        type: DioExceptionType.connectionError,
+      );
+    }
+    return ResponseBody.fromString(
+      jsonEncode(realResponse()),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+final testNow = DateTime.utc(2026, 12, 15, 12);
+
+Future<(ProviderContainer, SwitchableAdapter)> setUpContainer({
+  bool offline = false,
+  List<CurrencyRate> cached = const [],
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final storage = await StorageService.create();
+  await storage.cacheRates(cached);
+  final server = SwitchableAdapter()..offline = offline;
+  final container = ProviderContainer.test(
+    overrides: [
+      currencyServiceProvider.overrideWithValue(
+        CurrencyService(storage, adapter: server, clock: () => testNow),
+      ),
+    ],
+  );
+  return (container, server);
+}
+
+void main() {
+  test('online → loading, then a live USD quote with its API time', () async {
+    final (container, _) = await setUpContainer();
+    expect(container.read(currencyProvider('USD')), isA<AsyncLoading>());
+    final quote = await container.read(currencyProvider('USD').future);
+    expect(quote.isCached, isFalse);
+    expect(quote.rate.rate, closeTo(54.2564, 0.0001));
+    expect(
+      quote.rate.timestamp,
+      DateTime.fromMillisecondsSinceEpoch(1797292951 * 1000, isUtc: true),
+    );
+  });
+
+  test(
+    'offline with a cached rate → the cached quote with its real time',
+    () async {
+      final saved = CurrencyRate(
+        currencyCode: 'USD',
+        rate: 50,
+        timestamp: DateTime.utc(2026, 12, 1),
+      );
+      final (container, _) = await setUpContainer(
+        offline: true,
+        cached: [saved],
+      );
+      final quote = await container.read(currencyProvider('USD').future);
+      expect(quote.isCached, isTrue);
+      expect(quote.rate, saved);
+    },
+  );
+
+  test(
+    'offline, empty cache → AsyncError(rateUnavailable), no auto retry',
+    () async {
+      final (container, server) = await setUpContainer(offline: true);
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      await expectLater(
+        container.read(currencyProvider('USD').future),
+        throwsA(
+          isA<AppException>().having(
+            (e) => e.code,
+            'code',
+            AppErrorCode.rateUnavailable,
+          ),
+        ),
+      );
+      final state = sub.read();
+      expect(state.hasError, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(server.calls, 1, reason: 'no background retries');
+    },
+  );
+
+  test('retry after coming back online → live quote', () async {
+    final (container, server) = await setUpContainer(offline: true);
+    final sub = container.listen(currencyProvider('EUR'), (_, _) {});
+    await expectLater(
+      container.read(currencyProvider('EUR').future),
+      throwsA(isA<AppException>()),
+    );
+    server.offline = false;
+    await container.read(currencyProvider('EUR').notifier).retry();
+    final state = sub.read();
+    expect(state.hasValue, isTrue);
+    expect(state.value!.isCached, isFalse);
+    expect(server.calls, 2);
+  });
+
+  test('EGP or an unknown code → unsupportedCurrency, no request', () async {
+    final (container, server) = await setUpContainer();
+    for (final code in ['EGP', 'XYZ']) {
+      await expectLater(
+        container.read(currencyProvider(code).future),
+        throwsA(
+          isA<AppException>().having(
+            (e) => e.code,
+            'code',
+            AppErrorCode.unsupportedCurrency,
+          ),
+        ),
+      );
+    }
+    expect(server.calls, 0);
+  });
+
+  test(
+    'USD and EUR read together → one request (N2 through providers)',
+    () async {
+      final (container, server) = await setUpContainer();
+      await Future.wait([
+        container.read(currencyProvider('USD').future),
+        container.read(currencyProvider('EUR').future),
+      ]);
+      expect(server.calls, 1);
+    },
+  );
+
+  test('without an override → a clear error, not a silent fake', () {
+    final container = ProviderContainer.test();
+    expect(() => container.read(currencyServiceProvider), throwsA(anything));
+  });
+}
