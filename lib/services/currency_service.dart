@@ -242,14 +242,12 @@ class CurrencyService {
       return RateQuote(latest, isCached: true);
     }
 
-    // 4. The newest timestamp wins. Equal timestamps: the live quote wins
-    //    only if it is the same quote that is stored; otherwise the stored
-    //    one wins, because P1's storage keeps it too (A6: what getRate
-    //    returns now and what an offline lookup returns later must agree).
+    // 4. The newest timestamp wins; on a tie the live quote wins. Storage
+    //    applies the same rule (S1: an equal-time different quote replaces
+    //    the stored one), so what getRate returns now and what an offline
+    //    lookup returns later agree (audit A6).
     if (live != null &&
-        (latest == null ||
-            live.timestamp.isAfter(latest.timestamp) ||
-            live == latest)) {
+        (latest == null || !latest.timestamp.isAfter(live.timestamp))) {
       return RateQuote(live, isCached: false, isAheadOfClock: liveAhead);
     }
     if (latest != null) return RateQuote(latest, isCached: true);
@@ -292,7 +290,14 @@ class CurrencyService {
       }
     }
     try {
-      if (storable.isNotEmpty) await _storage.cacheRates(storable);
+      if (storable.isNotEmpty) {
+        // S1: an invalid stored entry (future date, absurd rate, …) is
+        // replaced per currency even by an older valid quote.
+        await _storage.cacheRates(
+          storable,
+          isReplaceable: (existing) => !isValidQuote(existing, now),
+        );
+      }
     } on AppException {
       // The cache is only a backup. A failed save must not hide a live rate.
     }
