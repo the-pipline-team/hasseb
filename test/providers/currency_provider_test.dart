@@ -11,11 +11,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hasseb/core/errors/app_exception.dart';
+import 'package:hasseb/enums/category.dart';
+import 'package:hasseb/enums/wallet.dart';
+import 'package:hasseb/models/expense.dart';
 import 'package:hasseb/models/currency_rate.dart';
 import 'package:hasseb/providers/currency_provider.dart';
 import 'package:hasseb/services/currency_service.dart';
 import 'package:hasseb/services/storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/failing_store.dart';
 
 /// The recorded 15 Dec 2026 response (see currency_service_test.dart).
 Map<String, dynamic> realResponse() => {
@@ -93,6 +98,22 @@ Future<(ProviderContainer, SwitchableAdapter)> setUpContainer({
 
 CurrencyRate usd(double rate, DateTime time) =>
     CurrencyRate(currencyCode: 'USD', rate: rate, timestamp: time);
+
+/// Every getRate call waits on its own completer, in call order, so a
+/// test decides exactly when each lookup succeeds or fails.
+class ScriptedService implements CurrencyService {
+  final List<Completer<RateQuote>> calls = [];
+
+  @override
+  Future<RateQuote> getRate(String currencyCode, {bool forSave = false}) {
+    final call = Completer<RateQuote>();
+    calls.add(call);
+    return call.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   test('online → loading, then a live USD quote with its API time', () async {
@@ -478,6 +499,146 @@ void main() {
       server.gate!.complete();
       expect((await pending).rate.rate, 50);
     });
+
+    Future<void> releaseOffline(SwitchableAdapter server) async {
+      server.offline = true;
+      server.gate!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+
+    test('R10-1: preview later FAILS (cache cleared meanwhile) → the save '
+        'quote stays, no error', () async {
+      final (container, server, sub) = await pausedPreview();
+      await store.cacheRates([usd(50, olderThanLive)]);
+      final saved = await container
+          .read(currencyProvider('USD').notifier)
+          .quoteForSave();
+      expect(sub.read().requireValue, same(saved));
+      await store.clearCurrencyCache();
+      await releaseOffline(server);
+      expect(sub.read().hasError, isFalse);
+      expect(sub.read().requireValue, same(saved));
+      sub.close();
+    });
+
+    test(
+      'R10-1: preview later FAILS because storage became unreadable '
+      '(refused expense write + failed re-read) → the save quote stays',
+      () async {
+        final disk = FailingStore();
+        useStore(disk);
+        final storage = await StorageService.create();
+        final server = SwitchableAdapter()..gate = Completer<void>();
+        final container = ProviderContainer.test(
+          overrides: [
+            currencyServiceProvider.overrideWithValue(
+              CurrencyService(storage, adapter: server, clock: () => testNow),
+            ),
+          ],
+        );
+        final sub = container.listen(currencyProvider('USD'), (_, _) {});
+        for (var i = 0; i < 100 && server.calls == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+        await storage.cacheRates([usd(50, olderThanLive)]);
+        final saved = await container
+            .read(currencyProvider('USD').notifier)
+            .quoteForSave();
+        expect(saved.rate.rate, 50);
+
+        disk.refuseSet.add('expenses_2026_12');
+        disk.failReads = true;
+        await expectLater(
+          storage.saveMonth('expenses_2026_12', [
+            Expense.egp(
+              id: 'x',
+              title: 'Tea',
+              amount: 5,
+              category: ExpenseCategory.food,
+              wallet: Wallet.cash,
+              date: DateTime(2026, 12, 15, 9),
+              savedAt: DateTime(2026, 12, 15, 9),
+            ),
+          ]),
+          throwsA(isA<AppException>()),
+        );
+        await releaseOffline(server);
+        expect(sub.read().hasError, isFalse);
+        expect(sub.read().requireValue, same(saved));
+        sub.close();
+      },
+    );
+
+    test('R10-1: several overlapping save quotes → the newest one is shown, '
+        'even when older lookups fail; a real latest failure stays '
+        'visible with its code', () async {
+      final (container, server, sub) = await pausedPreview();
+      final notifier = container.read(currencyProvider('USD').notifier);
+      await store.cacheRates([usd(50, olderThanLive)]);
+      final first = await notifier.quoteForSave();
+      await store.cacheRates([usd(55, olderThanLive)]);
+      final second = await notifier.quoteForSave();
+      expect((first.rate.rate, second.rate.rate), (50, 55));
+      await store.clearCurrencyCache();
+      await releaseOffline(server);
+      expect(sub.read().requireValue, same(second));
+
+      server.gate = null;
+      await expectLater(
+        notifier.quoteForSave(),
+        throwsA(
+          isA<AppException>().having(
+            (e) => e.code,
+            'code',
+            AppErrorCode.rateUnavailable,
+          ),
+        ),
+      );
+      expect(
+        sub.read().error,
+        isA<AppException>().having(
+          (e) => e.code,
+          'code',
+          AppErrorCode.rateUnavailable,
+        ),
+      );
+      sub.close();
+    });
+
+    for (final aFails in [true, false]) {
+      test('R10-1: the lookup build() hands over to is superseded and then '
+          '${aFails ? 'FAILS' : 'SUCCEEDS'} → build follows the newer one '
+          '(scripted timing)', () async {
+        final service = ScriptedService();
+        final container = ProviderContainer.test(
+          overrides: [currencyServiceProvider.overrideWithValue(service)],
+        );
+        final sub = container.listen(currencyProvider('USD'), (_, _) {});
+        final notifier = container.read(currencyProvider('USD').notifier);
+        const failure = AppException(AppErrorCode.rateUnavailable, 'offline');
+        final quote50 = RateQuote(usd(50, olderThanLive), isCached: true);
+        final quote55 = RateQuote(usd(55, olderThanLive), isCached: true);
+
+        final saveA = notifier.quoteForSave(); // calls[1], newest
+        service.calls[0].completeError(failure); // preview fails, superseded
+        await Future<void>.delayed(Duration.zero); // build now waits on A
+        final saveB = notifier.quoteForSave(); // calls[2], newest
+        service.calls[2].complete(quote55);
+        expect(await saveB, same(quote55));
+        // A finishes last, superseded: returned to ITS caller only.
+        if (aFails) {
+          service.calls[1].completeError(failure);
+          await expectLater(saveA, throwsA(same(failure)));
+        } else {
+          service.calls[1].complete(quote50);
+          expect(await saveA, same(quote50));
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(sub.read().hasError, isFalse);
+        expect(sub.read().requireValue, same(quote55));
+        sub.close();
+      });
+    }
 
     test('intentional refresh after a save quote shows the newest '
         'decision', () async {

@@ -107,27 +107,40 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
     final generation = ++_generation;
     final lookup = ref.watch(currencyServiceProvider).getRate(currencyCode);
     _newest = lookup;
-    final quote = await lookup;
-    if (generation == _generation) {
-      _armExpiry();
-      return quote;
+    try {
+      final quote = await lookup;
+      if (generation == _generation) {
+        _armExpiry();
+        return quote;
+      }
+    } catch (_) {
+      // Still the newest: this failure is the state (original stack kept).
+      if (generation == _generation) rethrow;
+      // AUDIT 10 R10-1: superseded. An older lookup's ERROR must not
+      // replace a newer decision either; fall through to the newest.
     }
     // AUDIT 8/9 R8-1: a newer lookup (quoteForSave) started while this one
-    // was open. Riverpod publishes whatever build() returns, so returning
-    // this older quote would replace the save decision on screen. Return
-    // the newest lookup's outcome instead (its quote, or its error), so
-    // the preview always shows the rate the form was given.
+    // was open. Riverpod publishes whatever build() returns or throws, so
+    // this older outcome would replace the save decision on screen. Return
+    // the newest lookup's outcome instead (its quote, or its error).
     return _newestOutcome();
   }
 
+  /// Waits for the newest lookup and returns its quote or rethrows its
+  /// error (original stack trace). If it is itself superseded while
+  /// waiting, success OR failure, follows the newer one, until the lookup
+  /// that is still the newest when it finishes.
   Future<RateQuote> _newestOutcome() async {
-    var generation = _generation;
-    var quote = await _newest!;
-    while (generation != _generation) {
-      generation = _generation;
-      quote = await _newest!;
+    while (true) {
+      final generation = _generation;
+      final lookup = _newest!;
+      try {
+        final quote = await lookup;
+        if (generation == _generation) return quote;
+      } catch (_) {
+        if (generation == _generation) rethrow;
+      }
     }
-    return quote;
   }
 
   /// A fresh service decision for the moment a rate is frozen into an

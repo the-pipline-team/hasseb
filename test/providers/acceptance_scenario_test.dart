@@ -109,4 +109,95 @@ void main() {
       expect(available(c), 100);
     },
   );
+
+  group('audit 10: Home, History and Statistics during and after recovery', () {
+    late FailingStore store;
+    late ProviderContainer c;
+
+    Future<ProviderContainer> launch() async {
+      useStore(store);
+      final container = ProviderContainer.test(
+        overrides: [
+          clockProvider.overrideWithValue(() => DateTime(2028, 3, 1, 9)),
+          dayTimerProvider.overrideWithValue(
+            (_, _) => Timer(Duration.zero, () {}),
+          ),
+        ],
+      );
+      await container.read(initialLoadProvider.future);
+      return container;
+    }
+
+    final lunch = Expense.egp(
+      id: 'lunch',
+      title: 'Lunch',
+      amount: 35,
+      category: ExpenseCategory.food,
+      wallet: Wallet.cash,
+      date: DateTime(2028, 3, 1, 13),
+      savedAt: DateTime(2028, 3, 1, 13),
+    );
+
+    setUp(() async {
+      store = FailingStore();
+      c = await launch();
+      await c
+          .read(settingsProvider.notifier)
+          .completeOnboarding(monthlyBudget: 3100, allowanceDay: 1);
+      await c.read(expensesProvider.notifier).add(lunch);
+    });
+
+    AsyncValue<Object?> home() => c.read(dailyLimitProvider);
+    AsyncValue<Object?> history() => c.read(filteredExpensesProvider);
+    AsyncValue<Object?> stats(int month) =>
+        c.read(categoryTotalsProvider((2028, month)));
+    double food(int month) => c
+        .read(categoryTotalsProvider((2028, month)))
+        .requireValue
+        .totals[ExpenseCategory.food]!;
+
+    void expectAllErrors() {
+      expect(home().hasError, isTrue, reason: 'Home');
+      expect(history().hasError, isTrue, reason: 'History');
+      expect(stats(3).hasError, isTrue, reason: 'Statistics March');
+      expect(stats(2).hasError, isTrue, reason: 'Statistics February');
+    }
+
+    test(
+      'R9-1 path: refused delete + unreadable storage → every screen '
+      'errors (no fake empty month); after recovery 65 / 1 row / 35',
+      () async {
+        store.refuseRemove.add('expenses_2028_03');
+        store.failReadsWhenRemoveRefused = true;
+        await expectLater(
+          c.read(expensesProvider.notifier).delete('lunch'),
+          throwsA(isA<Object>()),
+        );
+        expectAllErrors();
+        store.heal();
+        await c.read(expensesProvider.notifier).load();
+        expect(c.read(dailyLimitProvider).requireValue.availableNow, 65);
+        expect(c.read(filteredExpensesProvider).requireValue.items, [lunch]);
+        expect(food(3), 35);
+      },
+    );
+
+    test('R9-2 path: move whose rollback fails → every screen errors; after '
+        'recovery Home 100, March empty / 0, February 35', () async {
+      store.refuseSet.addAll({'expenses_2028_02', 'expenses_2028_03'});
+      await expectLater(
+        c
+            .read(expensesProvider.notifier)
+            .edit(lunch.copyWith(date: DateTime(2028, 2, 29, 13))),
+        throwsA(isA<Object>()),
+      );
+      expectAllErrors();
+      store.heal();
+      await c.read(expensesProvider.notifier).load();
+      expect(c.read(dailyLimitProvider).requireValue.availableNow, 100);
+      expect(c.read(filteredExpensesProvider).requireValue.items, isEmpty);
+      expect(food(3), 0);
+      expect(food(2), 35);
+    });
+  });
 }

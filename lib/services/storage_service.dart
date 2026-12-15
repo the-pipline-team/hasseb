@@ -289,6 +289,12 @@ class StorageService {
   /// An ID found in two months (possible only after a crash in very old
   /// data) is kept once and reported as a warning, so "reloading returns
   /// the original expense ID once" always holds.
+  ///
+  /// LIMITS (audit 10): not queued with writes and does NOT finish a
+  /// pending journal, so after a failed rollback it can return half of an
+  /// interrupted move. Fine for a read-only view or export; never plan a
+  /// change (a saveMonths) from it. The expenses provider uses
+  /// [loadExpenseMonths] for that.
   Future<StorageResult<List<Expense>>> loadAllExpenses() async {
     await _ensureTrusted(AppErrorCode.storageRead);
     final all = <Expense>[];
