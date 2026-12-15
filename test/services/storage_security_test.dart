@@ -506,6 +506,156 @@ void main() {
       expect(storage.readCachedRate('USD'), usd);
     });
   });
+
+  group('R5-1: a save uses the records it validated, at call time', () {
+    final feb = expense('exp-9', DateTime(2028, 2, 10));
+
+    test(
+      'clearing the caller\'s list after saveMonth changes nothing',
+      () async {
+        final storage = await open();
+        final draft = [lunch];
+        final pending = storage.saveMonth(march, draft);
+        draft.clear();
+        await pending;
+        expect((await storage.loadAllExpenses()).value, [lunch]);
+      },
+    );
+
+    test('replacing a map entry after saveMonths changes nothing', () async {
+      final storage = await open();
+      final months = {
+        march: [lunch],
+        february: [feb],
+      };
+      final pending = storage.saveMonths(months);
+      months[march] = <Expense>[];
+      months.remove(february);
+      await pending;
+      final ids = (await storage.loadAllExpenses()).value.map((e) => e.id);
+      expect(ids.toSet(), {'exp-1', 'exp-9'});
+    });
+
+    test('adding an invalid record after the call is not saved', () async {
+      final storage = await open();
+      final draft = [lunch];
+      final pending = storage.saveMonth(march, draft);
+      draft.add(feb); // belongs to February: would fail validation
+      await pending;
+      expect((await storage.loadAllExpenses()).value, [lunch]);
+    });
+
+    test('clearing the list passed to cacheRates changes nothing', () async {
+      final storage = await open();
+      final rates = [
+        CurrencyRate(
+          currencyCode: 'USD',
+          rate: 54,
+          timestamp: DateTime.utc(2026, 12, 15),
+        ),
+      ];
+      final pending = storage.cacheRates(rates);
+      rates.clear();
+      await pending;
+      expect(storage.readCachedRate('USD'), isNotNull);
+    });
+  });
+
+  group('R5-2: journal cleanup failure never disagrees with the result', () {
+    final dinner = expense('exp-2', DateTime(2028, 3, 3, 20));
+
+    for (final mode in ['refused', 'throws']) {
+      test('final cleanup $mode → save succeeds; later saves stay '
+          'consistent; each ID once after restart', () async {
+        final (storage, prefs) = await openFlaky({
+          march: jsonEncode([lunch.toJson()]),
+        });
+        final block = mode == 'refused'
+            ? prefs.refuseRemove
+            : prefs.throwRemove;
+        block.add(journalKey);
+
+        // Committed: no error, both months written.
+        await storage.saveMonths({
+          march: <Expense>[],
+          february: [moved],
+        });
+        expect((await storage.loadAllExpenses()).value, [moved]);
+        expect(await raw(journalKey), isNotNull, reason: 'left for later');
+
+        // A later save cannot remove the journal → fails BEFORE changing
+        // anything.
+        await expectLater(
+          storage.saveMonth(march, [dinner]),
+          throwsA(isA<AppException>()),
+        );
+        expect((await storage.loadAllExpenses()).value, [moved]);
+
+        // Cleanup works again → the later save goes through.
+        block.clear();
+        await storage.saveMonth(march, [dinner]);
+        expect(await raw(journalKey), isNull);
+        expect(await storage.recoverPendingWrite(), isFalse);
+        final all = (await storage.loadAllExpenses()).value;
+        expect(all.map((e) => e.id).toList()..sort(), ['exp-1', 'exp-2']);
+        expect(all.firstWhere((e) => e.id == 'exp-1').monthKey, february);
+      });
+    }
+
+    test(
+      'failed save, rollback done, journal cannot be removed → the '
+      'journal is replaced by the restored state, never re-applied',
+      () async {
+        final (storage, prefs) = await openFlaky({
+          march: jsonEncode([lunch.toJson()]),
+        });
+        prefs.failing.add(february);
+        prefs.refuseRemove.add(journalKey);
+        await expectLater(
+          storage.saveMonths({
+            march: <Expense>[],
+            february: [moved],
+          }),
+          throwsA(isA<AppException>()),
+        );
+        expect((await storage.loadAllExpenses()).value, [lunch]);
+
+        // Restart / next save finishes that journal: still no move.
+        prefs.failing.clear();
+        prefs.refuseRemove.clear();
+        await storage.recoverPendingWrite();
+        expect((await storage.loadAllExpenses()).value, [lunch]);
+        expect(await raw(journalKey), isNull);
+      },
+    );
+  });
+
+  group('R5-4: clearing the cache is queued with writes', () {
+    final usd = CurrencyRate(
+      currencyCode: 'USD',
+      rate: 50,
+      timestamp: DateTime.utc(2026, 12, 15),
+    );
+
+    test('write then clear (not awaited in between) → empty', () async {
+      final (storage, prefs) = await openFlaky();
+      prefs.slow = true;
+      final write = storage.cacheRate(usd);
+      await storage.clearCurrencyCache();
+      await write;
+      expect(storage.readCachedRates(), isEmpty);
+    });
+
+    test('clear then write → the new rate stays', () async {
+      final (storage, prefs) = await openFlaky();
+      prefs.slow = true;
+      await storage.cacheRate(usd);
+      final clear = storage.clearCurrencyCache();
+      await storage.cacheRate(usd);
+      await clear;
+      expect(storage.readCachedRate('USD'), usd);
+    });
+  });
 }
 
 /// SharedPreferences that refuses (returns false for) writes to backup keys,
@@ -546,6 +696,8 @@ class FlakyPrefs implements SharedPreferences {
   FlakyPrefs(this._inner);
   final SharedPreferences _inner;
   final Set<String> failing = {};
+  final Set<String> refuseRemove = {}; // remove returns false
+  final Set<String> throwRemove = {}; // remove throws
   bool slow = false;
   int getStringCalls = 0;
 
@@ -558,6 +710,8 @@ class FlakyPrefs implements SharedPreferences {
 
   @override
   Future<bool> remove(String key) async {
+    if (throwRemove.contains(key)) throw StateError('disk error');
+    if (refuseRemove.contains(key)) return false;
     if (slow) await Future<void>.delayed(const Duration(milliseconds: 5));
     return _inner.remove(key);
   }

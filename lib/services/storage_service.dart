@@ -295,9 +295,17 @@ class StorageService {
   /// Throws [AppException] (invalidData) if an expense is in the wrong month
   /// or an ID appears twice, and (storageWrite) if saving fails.
   Future<void> saveMonths(Map<String, List<Expense>> months) async {
-    if (months.isEmpty) return;
-    _checkBatch(months);
-    await _serialized(() => _saveMonthsNow(months));
+    // R5-1: copy the map and every list NOW. The queued write runs later;
+    // reading the caller's objects then would let a caller that reuses or
+    // clears its list change (or empty, i.e. delete) a validated save.
+    // The same copy is validated and written. Expense is immutable.
+    final snapshot = <String, List<Expense>>{
+      for (final entry in months.entries)
+        entry.key: List.unmodifiable(entry.value),
+    };
+    if (snapshot.isEmpty) return;
+    _checkBatch(snapshot);
+    await _serialized(() => _saveMonthsNow(snapshot));
   }
 
   Future<void> _saveMonthsNow(Map<String, List<Expense>> months) async {
@@ -338,6 +346,7 @@ class StorageService {
       // If the rollback fails too, the journal stays and is finished at the
       // next save or start, so an expense is never in neither month for
       // good.
+      var restored = false;
       try {
         for (final entry in previous.entries) {
           final old = entry.value;
@@ -347,13 +356,49 @@ class StorageService {
             await _writeString(entry.key, old);
           }
         }
+        restored = true;
         await _remove(AppConstants.pendingWriteKey);
       } on AppException {
-        // Keep the journal (see above).
+        // R5-2: months restored but the journal could not be removed. It
+        // must not keep describing the FAILED save (finishing it later
+        // would apply a save the caller was told failed), so replace it
+        // with the restored state: finishing that changes nothing.
+        if (restored) await _rewriteJournalAs(previous);
       }
       rethrow;
     }
-    await _remove(AppConstants.pendingWriteKey);
+
+    // COMMIT POINT (R5-2): every month is written, so the save succeeded
+    // and the caller may apply its new state. Removing the journal is only
+    // cleanup. If it fails, the journal describes exactly what is on disk
+    // now; the next save finishes it first (no change) and must remove it
+    // before writing anything, and a restart replays it with no change.
+    // So success here never disagrees with storage.
+    try {
+      await _remove(AppConstants.pendingWriteKey);
+    } on AppException {
+      // Left for the next save or start (see above).
+    }
+  }
+
+  /// Best effort: makes the journal describe [months] as raw stored text
+  /// (missing → empty list). If that cannot be written, or a month's text
+  /// is not valid JSON (the journal would then fail validation and be
+  /// quarantined, touching no month), nothing more can be done here.
+  Future<void> _rewriteJournalAs(Map<String, String?> months) async {
+    try {
+      await _writeString(
+        AppConstants.pendingWriteKey,
+        jsonEncode({
+          for (final entry in months.entries)
+            entry.key: entry.value == null
+                ? <Object>[]
+                : jsonDecode(entry.value!),
+        }),
+      );
+    } catch (_) {
+      // Keep whatever journal is there.
+    }
   }
 
   /// The stored text of [key], or `null` if it is missing. A non-string
@@ -523,7 +568,12 @@ class StorageService {
   Future<void> cacheRates(
     Iterable<CurrencyRate> newRates, {
     bool Function(CurrencyRate existing)? isReplaceable,
-  }) => _serialized(() => _cacheRatesNow(newRates.toList(), isReplaceable));
+  }) {
+    // R5-1: materialize the caller's iterable NOW, not when the queue
+    // reaches this write.
+    final rates = List<CurrencyRate>.unmodifiable(newRates);
+    return _serialized(() => _cacheRatesNow(rates, isReplaceable));
+  }
 
   Future<void> _cacheRatesNow(
     List<CurrencyRate> newRates,
@@ -552,7 +602,10 @@ class StorageService {
   }
 
   /// Removes all cached rates.
-  Future<void> clearCurrencyCache() => _remove(AppConstants.currencyCacheKey);
+  /// Queued like every other cache write (R5-4), so a write started before
+  /// the clear can never bring rates back after it.
+  Future<void> clearCurrencyCache() =>
+      _serialized(() => _remove(AppConstants.currencyCacheKey));
 
   // ===========================================================================
   // Private helpers
