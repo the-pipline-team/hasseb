@@ -119,6 +119,11 @@ class CurrencyService {
   /// N2: the request that is running now, shared by every caller.
   Future<List<CurrencyRate>>? _inFlight;
 
+  /// Live quotes too far ahead of the clock to cache (A1), kept for this
+  /// session only, with when they arrived (reviewer #7).
+  final Map<String, ({CurrencyRate rate, DateTime fetchedAt})> _sessionLive =
+      {};
+
   /// Timeouts for the rate request (also asserted by tests).
   static const Duration connectTimeout = Duration(seconds: 5);
   static const Duration receiveTimeout = Duration(seconds: 5);
@@ -180,6 +185,25 @@ class CurrencyService {
       }
     }
 
+    // 1b. A live quote dated ahead of a slow phone clock is never cached
+    //     (A1), so without this every lookup would hit the network. This
+    //     session reuses it for [freshFor] after it arrived, still checked
+    //     against the skew limit at each use (reviewer #7). Memory only.
+    final session = _sessionLive[code];
+    if (session != null) {
+      final sinceFetch = before.difference(session.fetchedAt);
+      final aheadBy = session.rate.timestamp.difference(before);
+      if (!sinceFetch.isNegative &&
+          sinceFetch < freshFor &&
+          aheadBy <= networkClockSkew) {
+        return RateQuote(
+          session.rate,
+          isCached: false,
+          isAheadOfClock: session.rate.timestamp.isAfter(before),
+        );
+      }
+    }
+
     // 2. Ask the API (N2: one shared request).
     CurrencyRate? live;
     AppException? failure;
@@ -207,7 +231,14 @@ class CurrencyService {
       live = null;
     }
     final liveAhead = live != null && live.timestamp.isAfter(after);
-    if (forSave && liveAhead && latest != null) {
+    // For a save, a live quote ahead of the clock is replaced by the cached
+    // one only if that is still FRESH. An old cached rate is never frozen
+    // silently: the live quote comes back with isAheadOfClock so the form
+    // asks the user (reviewer #3: 54.26 previewed, 30.00 saved).
+    if (forSave &&
+        liveAhead &&
+        latest != null &&
+        after.difference(latest.timestamp) < freshFor) {
       return RateQuote(latest, isCached: true);
     }
 
@@ -253,6 +284,13 @@ class CurrencyService {
       for (final rate in rates)
         if (isValidQuote(rate, now)) rate,
     ];
+    for (final rate in rates) {
+      if (!isValidQuote(rate, now)) {
+        _sessionLive[rate.currencyCode] = (rate: rate, fetchedAt: now);
+      } else {
+        _sessionLive.remove(rate.currencyCode);
+      }
+    }
     try {
       if (storable.isNotEmpty) await _storage.cacheRates(storable);
     } on AppException {

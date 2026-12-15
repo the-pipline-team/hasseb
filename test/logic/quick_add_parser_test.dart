@@ -244,4 +244,38 @@ void main() {
       expect(parseQuickAdd(input)!.needsReview, isFalse, reason: input);
     }
   });
+
+  group('reviewer #2: plurals and other currency words open the form', () {
+    for (final line in [
+      'قهوة بالدراهم 35',
+      'دراهم قهوة 35',
+      '35 دراهم قهوة',
+      '٣٥ دنانير أكل',
+      'أكل 35 دنانير',
+      'ليرات قهوة 35',
+      '35 قهوة ليرات',
+      'rial coffee 35',
+      'coffee 35 rial',
+      'ryal lunch 35',
+      '35 rials lunch',
+      'pesos lunch 35',
+      'lunch 35 peso',
+      '35 ين قهوة',
+      'قهوة 35 ين',
+      'يوان قهوة 35',
+      '35 فرنك أكل',
+      'روبية أكل 35',
+    ]) {
+      test(line, () {
+        final r = parseQuickAdd(line)!;
+        expect(r.isComplete, isFalse, reason: 'must not save as EGP');
+      });
+    }
+
+    for (final line in ['trial 35', 'material 35', 'tutorial 35']) {
+      test('$line is not flagged as a currency (no false hit)', () {
+        expect(parseQuickAdd(line)!.needsReview, isFalse);
+      });
+    }
+  });
 }

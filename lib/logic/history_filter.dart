@@ -173,10 +173,12 @@ int newestFirst(Expense a, Expense b) {
 String normalizeSearch(String text) =>
     normalizeDigits(text)
         .toLowerCase()
-        .replaceAll(RegExp('[أإآ]'), 'ا')
+        .replaceAll(_alefVariants, 'ا')
         .replaceAll('ة', 'ه')
         .replaceAll('ى', 'ي')
         .replaceAll('ـ', ''); // tatweel
+
+final RegExp _alefVariants = RegExp('[أإآ]'); // compiled once
 
 bool _matches(Expense expense, String needle) =>
     normalizeSearch(expense.title).contains(needle) ||

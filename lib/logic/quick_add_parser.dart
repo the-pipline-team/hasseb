@@ -96,7 +96,7 @@ QuickAddResult? parseQuickAdd(String input) {
   final cutStart = joinedHyphen ? run.start - 1 : run.start;
   final title = text
       .replaceRange(cutStart, run.end, ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(_spaces, ' ')
       .trim();
 
   final cleanStart = before == null || _isSpace(before) || joinedHyphen;
@@ -136,10 +136,15 @@ final RegExp _wellFormed = RegExp(
 /// form opens pre-filled. A comma is removed only between digit groups:
 /// "1,500" → 1500, while "12,50" stays "12" (never misread as 1250).
 double? _lenientAmount(String token) {
-  final cleaned = token.replaceAll(RegExp(r'(?<=\d),(?=\d{3}(?!\d))'), '');
-  final match = RegExp(r'\d+(\.\d+)?|\.\d+').firstMatch(cleaned);
+  final cleaned = token.replaceAll(_groupComma, '');
+  final match = _firstNumber.firstMatch(cleaned);
   return match == null ? null : double.parse(match.group(0)!);
 }
+
+// Compiled once, not on every keystroke (reviewer #8).
+final RegExp _spaces = RegExp(r'\s+');
+final RegExp _groupComma = RegExp(r'(?<=\d),(?=\d{3}(?!\d))');
+final RegExp _firstNumber = RegExp(r'\d+(\.\d+)?|\.\d+');
 
 bool _isSpace(String char) => char.trim().isEmpty;
 bool _isLetter(String char) => _anyLetter.hasMatch(char);
@@ -227,7 +232,12 @@ const Set<String> _englishWordCodes = {
 const List<String> _currencyStems = [
   'dollar', 'dolar', 'doller', 'euro', 'riyal', 'riyals', 'dirham', 'derham',
   'sterling', 'dinar', 'yen', 'yuan', 'rupee', 'lira', 'franc', 'buck', //
+  'peso', //
   'دولار', 'يورو', 'ريال', 'درهم', 'استرليني', 'دينار', 'ليرة',
+  // Arabic broken plurals do not contain the singular (reviewer #2):
+  // دراهم ≠ …درهم…, دنانير ≠ …دينار…, ليرات ≠ …ليرة….
+  'دراهم', 'دنانير', 'ليرات', 'ليره', 'يوان', 'روبية', 'روبيه', 'فرنك',
+  'بيزو',
 ];
 
 /// Matched only as whole words, because they are short: ISO codes the app
@@ -237,6 +247,8 @@ const Set<String> _currencyWords = {
   'jpy', 'cny', 'cad', 'aud', 'chf', 'kwd', 'qar', 'bhd', 'omr', 'jod', //
   'inr', 'rub', 'sek', 'nok', 'dkk', 'nzd', 'hkd', 'sgd', 'zar', //
   'dh', 'dhs', 'sr', 'rs', 'quid', 'usdt', //
+  // Whole words only: as stems they would hit "trial" or "material".
+  'rial', 'rials', 'ryal', 'ryals', 'ين', //
 };
 
 /// Blocks typos like "lunch 350000000". P5's form allows anything valid.

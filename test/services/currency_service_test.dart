@@ -1027,21 +1027,43 @@ void main() {
       expect(quote.isAheadOfClock, isFalse);
     });
 
+    test('forSave, future live quote, cache 14 days old → live with '
+        'isAheadOfClock, never the old rate silently (reviewer #3)', () async {
+      final store = await sharedStore([usable]);
+      final forSave = await serviceOn(
+        store,
+        FakeAdapter(json: responseAt(testNow.add(const Duration(hours: 1)))),
+      ).getRate('USD', forSave: true);
+      expect(forSave.isCached, isFalse);
+      expect(forSave.isAheadOfClock, isTrue, reason: 'form must confirm');
+      expect(forSave.rate, isNot(usable));
+    });
+
+    test('forSave, future live quote, FRESH cache → the cache', () async {
+      final fresh = usdAt(testNow.subtract(const Duration(hours: 2)));
+      final store = await sharedStore([fresh]);
+      final forSave = await serviceOn(
+        store,
+        FakeAdapter(json: responseAt(testNow.add(const Duration(hours: 1)))),
+      ).getRate('USD', forSave: true);
+      expect(forSave.rate, fresh);
+      expect(forSave.isCached, isTrue);
+    });
+
     test(
-      'forSave with a future live quote and a valid cache → the cache',
+      'a slow clock: one request, then the session copy (reviewer #7)',
       () async {
-        final store = await sharedStore([usable]);
+        final store = await sharedStore();
         final server = FakeAdapter(
           json: responseAt(testNow.add(const Duration(hours: 1))),
         );
-        final preview = await serviceOn(store, server).getRate('USD');
-        expect(preview.isAheadOfClock, isTrue, reason: 'preview shows it');
-        final forSave = await serviceOn(
-          store,
-          FakeAdapter(json: responseAt(testNow.add(const Duration(hours: 1)))),
-        ).getRate('USD', forSave: true);
-        expect(forSave.rate, usable);
-        expect(forSave.isCached, isTrue);
+        final service = serviceOn(store, server);
+        for (var i = 0; i < 5; i++) {
+          final q = await service.getRate('USD');
+          expect(q.isAheadOfClock, isTrue);
+        }
+        expect(server.calls, 1);
+        expect(store.readCachedRate('USD'), isNull, reason: 'still not cached');
       },
     );
 
