@@ -318,6 +318,150 @@ void main() {
       expect(storage.readCachedRates().keys.toSet(), {'USD', 'GBP'});
     });
   });
+
+  group('reviewer #1: a failed save never leaves a stale journal', () {
+    final dinner = expense('exp-2', DateTime(2028, 3, 3, 20));
+
+    test(
+      'failure mid-batch → rolled back, disk unchanged, no journal',
+      () async {
+        final (storage, prefs) = await openFlaky({
+          march: jsonEncode([lunch.toJson()]),
+        });
+        prefs.failing.add(february);
+        await expectLater(
+          storage.saveMonths({
+            march: <Expense>[],
+            february: [moved],
+          }),
+          throwsA(isA<AppException>()),
+        );
+        expect(await raw(journalKey), isNull);
+        expect((await storage.loadAllExpenses()).value, [lunch]);
+
+        // The user keeps going, then restarts: nothing is lost.
+        prefs.failing.clear();
+        await storage.saveMonth(march, [lunch, dinner]);
+        final restarted = await open(
+          (await SharedPreferences.getInstance())
+              .getKeys()
+              .fold<Map<String, Object>>({}, (m, k) {
+                m[k] = (prefs.get(k))!;
+                return m;
+              }),
+        );
+        final ids = (await restarted.loadAllExpenses()).value.map((e) => e.id);
+        expect(ids.toSet(), {'exp-1', 'exp-2'});
+      },
+    );
+
+    test('rollback fails too → the next save finishes the journal first, '
+        'and a restart never erases newer data', () async {
+      final (storage, prefs) = await openFlaky({
+        march: jsonEncode([lunch.toJson()]),
+      });
+      prefs.failing.addAll({february, march});
+      await expectLater(
+        storage.saveMonths({
+          march: <Expense>[],
+          february: [moved],
+        }),
+        throwsA(isA<AppException>()),
+      );
+      expect(await raw(journalKey), isNotNull, reason: 'kept for recovery');
+
+      prefs.failing.clear();
+      await storage.saveMonth(march, [dinner]);
+      expect(await raw(journalKey), isNull);
+      // Restart replays nothing now.
+      expect(await storage.recoverPendingWrite(), isFalse);
+      final all = (await storage.loadAllExpenses()).value;
+      expect(all.map((e) => e.id).toSet(), {'exp-1', 'exp-2'});
+      expect(all.firstWhere((e) => e.id == 'exp-1').monthKey, february);
+    });
+  });
+
+  group('reviewer #4/#5: backups and journal checks', () {
+    test('a second, different corruption is copied too, and the warning '
+        'names the copy that holds it', () async {
+      final storage = await open({march: '[broken-1'});
+      await storage.loadMonth(march);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(march, '[broken-2');
+      final warning = (await storage.loadMonth(march)).warnings.single;
+      expect(await raw('backup_$march'), '[broken-1');
+      expect(await raw('backup_${march}_latest'), '[broken-2');
+      expect(warning.message, contains('backup_${march}_latest'));
+    });
+
+    test('the same damage twice makes no new copy', () async {
+      final storage = await open({march: '[broken-1'});
+      await storage.loadMonth(march);
+      await storage.loadMonth(march);
+      final keys = (await SharedPreferences.getInstance()).getKeys();
+      expect(keys.where((k) => k.startsWith('backup_')), ['backup_$march']);
+    });
+
+    test('clearBackups removes every backup and nothing else', () async {
+      final storage = await open({
+        march: jsonEncode([lunch.toJson()]),
+        'backup_$march': 'old',
+        'backup_${march}_latest': 'older',
+      });
+      await storage.clearBackups();
+      final keys = (await SharedPreferences.getInstance()).getKeys();
+      expect(keys, {march});
+    });
+
+    test('a quarantined journal is kept if its backup failed', () async {
+      SharedPreferences.setMockInitialValues({
+        march: jsonEncode([lunch.toJson()]),
+        journalKey: '{not json',
+      });
+      final storage = StorageService(
+        RefusingBackupPrefs(await SharedPreferences.getInstance()),
+      );
+      await storage.recoverPendingWrite();
+      expect(await raw(journalKey), '{not json');
+      expect(storage.recoveryWarnings.single.message, contains('FAILED'));
+    });
+
+    test(
+      'a one-month journal is never replayed (it would delete March)',
+      () async {
+        final storage = await open({
+          march: jsonEncode([lunch.toJson()]),
+          journalKey: jsonEncode({march: <Object>[]}),
+        });
+        expect((await storage.loadAllExpenses()).value, [lunch]);
+        expect(storage.recoveryWarnings, hasLength(1));
+      },
+    );
+  });
+
+  group('reviewer #9: serialization is really tested', () {
+    test('overlapping cacheRates with slow writes both land', () async {
+      final (storage, prefs) = await openFlaky();
+      prefs.slow = true;
+      await Future.wait([
+        storage.cacheRates([
+          CurrencyRate(
+            currencyCode: 'USD',
+            rate: 54,
+            timestamp: DateTime.utc(2026, 12, 15),
+          ),
+        ]),
+        storage.cacheRates([
+          CurrencyRate(
+            currencyCode: 'GBP',
+            rate: 70,
+            timestamp: DateTime.utc(2026, 12, 15),
+          ),
+        ]),
+      ]);
+      expect(storage.readCachedRates().keys.toSet(), {'USD', 'GBP'});
+    });
+  });
 }
 
 /// SharedPreferences that refuses (returns false for) writes to backup keys,
@@ -349,4 +493,50 @@ class RefusingBackupPrefs implements SharedPreferences {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// SharedPreferences whose writes can fail per key ([failing]: setString
+/// throws, like a full disk) and land only after a delay ([slow]), so an
+/// unserialized read-modify-write would lose an update (reviewer #9).
+class FlakyPrefs implements SharedPreferences {
+  FlakyPrefs(this._inner);
+  final SharedPreferences _inner;
+  final Set<String> failing = {};
+  bool slow = false;
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    if (failing.contains(key)) throw StateError('disk full');
+    if (slow) await Future<void>.delayed(const Duration(milliseconds: 5));
+    return _inner.setString(key, value);
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    if (slow) await Future<void>.delayed(const Duration(milliseconds: 5));
+    return _inner.remove(key);
+  }
+
+  @override
+  bool containsKey(String key) => _inner.containsKey(key);
+
+  @override
+  Object? get(String key) => _inner.get(key);
+
+  @override
+  String? getString(String key) => _inner.getString(key);
+
+  @override
+  Set<String> getKeys() => _inner.getKeys();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<(StorageService, FlakyPrefs)> openFlaky([
+  Map<String, Object> values = const {},
+]) async {
+  SharedPreferences.setMockInitialValues(values);
+  final prefs = FlakyPrefs(await SharedPreferences.getInstance());
+  return (StorageService(prefs), prefs);
 }

@@ -92,7 +92,19 @@ class StorageService {
       );
     }
     final service = StorageService(prefs);
-    await service.recoverPendingWrite();
+    try {
+      await service.recoverPendingWrite();
+    } on AppException catch (error, stackTrace) {
+      // One code for "startup could not finish" (reviewer #6), so P1-T3
+      // shows its Retry screen for this too. The journal is kept and
+      // retried on the next start.
+      throw AppException(
+        AppErrorCode.storageRead,
+        'Could not finish an interrupted save at startup',
+        cause: error,
+        stackTrace: stackTrace,
+      );
+    }
     return service;
   }
 
@@ -124,7 +136,7 @@ class StorageService {
         AppException(
           AppErrorCode.corruptData,
           'Saved settings were unreadable and were reset '
-          '(${_backupNote(key, backedUp)}; ${error.runtimeType})',
+          '(${_backupNote(backedUp)}; ${error.runtimeType})',
           // No cause: a decoder error carries the raw stored text (A4).
           stackTrace: stackTrace,
         ),
@@ -173,7 +185,7 @@ class StorageService {
         AppException(
           AppErrorCode.corruptData,
           '$monthKey could not be read '
-          '(${_backupNote(monthKey, backedUp)}; ${error.runtimeType})',
+          '(${_backupNote(backedUp)}; ${error.runtimeType})',
           // No cause: a decoder error carries the month's raw JSON, which
           // includes titles and private notes (A4).
           stackTrace: stackTrace,
@@ -212,7 +224,7 @@ class StorageService {
       AppException(
         AppErrorCode.corruptData,
         '$skipped record(s) in $monthKey were skipped '
-        '(${_backupNote(monthKey, backedUp)}; first problem: $firstError)',
+        '(${_backupNote(backedUp)}; first problem: $firstError)',
       ),
     ]);
   }
@@ -289,6 +301,14 @@ class StorageService {
   }
 
   Future<void> _saveMonthsNow(Map<String, List<Expense>> months) async {
+    // A journal left by an earlier save that failed and could not be rolled
+    // back is finished FIRST, so this save never runs on top of half-written
+    // months and a later restart never replays an old journal over newer
+    // data (reviewer #1).
+    if (_prefs.containsKey(AppConstants.pendingWriteKey)) {
+      await _recoverPendingWriteNow();
+    }
+
     // Convert to plain JSON once; the same data goes to journal and months.
     final encoded = <String, List<Map<String, dynamic>>>{
       for (final entry in months.entries)
@@ -302,11 +322,45 @@ class StorageService {
       return;
     }
 
+    // The months as they are now, to roll back a failed write.
+    final previous = <String, String?>{
+      for (final key in encoded.keys) key: _rawString(key),
+    };
+
     await _writeString(AppConstants.pendingWriteKey, jsonEncode(encoded));
-    for (final entry in encoded.entries) {
-      await _writeMonthJson(entry.key, entry.value);
+    try {
+      for (final entry in encoded.entries) {
+        await _writeMonthJson(entry.key, entry.value);
+      }
+    } on AppException {
+      // A failed save must change NOTHING: the provider keeps its old state,
+      // so disk must match it. Restore every month, then drop the journal.
+      // If the rollback fails too, the journal stays and is finished at the
+      // next save or start, so an expense is never in neither month for
+      // good.
+      try {
+        for (final entry in previous.entries) {
+          final old = entry.value;
+          if (old == null) {
+            await _remove(entry.key);
+          } else {
+            await _writeString(entry.key, old);
+          }
+        }
+        await _remove(AppConstants.pendingWriteKey);
+      } on AppException {
+        // Keep the journal (see above).
+      }
+      rethrow;
     }
     await _remove(AppConstants.pendingWriteKey);
+  }
+
+  /// The stored text of [key], or `null` if it is missing. A non-string
+  /// value (corruption) is kept as its text.
+  String? _rawString(String key) {
+    final raw = _prefs.get(key);
+    return raw == null ? null : (raw is String ? raw : raw.toString());
   }
 
   /// Finishes a multi-month write that was interrupted (see [saveMonths]).
@@ -334,11 +388,13 @@ class StorageService {
       _recovery.add(
         AppException(
           AppErrorCode.corruptData,
-          'An interrupted save could not be finished safely and was '
-          'discarded; no month was changed (${_backupNote(key, backedUp)})',
+          'An interrupted save could not be finished safely; recovery '
+          'changed no month, but months written before the interruption '
+          'may be incomplete (${_backupNote(backedUp)})',
         ),
       );
-      await _remove(key);
+      // Removed only once a copy exists (reviewer #4).
+      if (backedUp != null) await _remove(key);
       return false;
     }
 
@@ -358,7 +414,10 @@ class StorageService {
     } catch (_) {
       return null; // unreadable or not a string
     }
-    if (decoded is! Map<String, dynamic> || decoded.isEmpty) return null;
+    // saveMonths writes a journal only for 2+ months (one month is a single
+    // write). A one-key journal is never real: replaying `{march: []}`
+    // would delete March (reviewer #5).
+    if (decoded is! Map<String, dynamic> || decoded.length < 2) return null;
 
     final ids = <String>{};
     final result = <String, List<dynamic>>{};
@@ -521,25 +580,41 @@ class StorageService {
   ///
   /// Returns whether a backup of [key] now exists, so warnings never claim
   /// a backup that failed (audit A4).
-  Future<bool> _backup(String key) async {
-    final backupKey = '${AppConstants.backupKeyPrefix}$key';
-    if (_prefs.containsKey(backupKey)) return true;
+  ///
+  /// Returns the key that now holds THIS damaged text, or `null` if no copy
+  /// could be made, so a warning never names a backup holding something
+  /// else (audit A4, reviewer #4). At most two copies per key: the first
+  /// damage (`backup_<key>`) and the latest different one
+  /// (`backup_<key>_latest`), so backups cannot grow without limit.
+  Future<String?> _backup(String key) async {
+    final first = '${AppConstants.backupKeyPrefix}$key';
+    final latest = '${first}_latest';
     try {
-      final raw = _prefs.get(key);
-      if (raw == null) return false;
-      return await _prefs.setString(
-        backupKey,
-        raw is String ? raw : raw.toString(),
-      );
+      final raw = _rawString(key);
+      if (raw == null) return null;
+      for (final existing in [first, latest]) {
+        if (_rawString(existing) == raw) return existing;
+      }
+      final target = _prefs.containsKey(first) ? latest : first;
+      return await _prefs.setString(target, raw) ? target : null;
     } catch (_) {
-      return false; // loading continues without a backup
+      return null; // loading continues without a backup
     }
   }
 
-  /// "backup kept in `backup_<key>`" or "backup FAILED".
-  static String _backupNote(String key, bool backedUp) => backedUp
-      ? 'backup kept in ${AppConstants.backupKeyPrefix}$key'
+  /// "backup kept in `backup_…`" or "backup FAILED".
+  static String _backupNote(String? backupKey) => backupKey != null
+      ? 'backup kept in $backupKey'
       : 'backup FAILED, original not copied';
+
+  /// Removes every `backup_*` copy. Call after the user has seen the
+  /// damaged-data notice: backups can hold titles and notes of expenses the
+  /// user later deleted (reviewer #4). Throws [AppException] (storageWrite).
+  Future<void> clearBackups() => _serialized(() async {
+    for (final key in _prefs.getKeys().toList()) {
+      if (key.startsWith(AppConstants.backupKeyPrefix)) await _remove(key);
+    }
+  });
 
   /// Writes a string and converts any failure into AppException.
   Future<void> _writeString(String key, String value) async {

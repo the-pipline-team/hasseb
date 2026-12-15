@@ -1,6 +1,7 @@
 // lib/core/utils/strict_date_time.dart
 //
-// Owner: backend/security (audit A5). Used by the model JSON readers.
+// Owner: P1 (Core and Data). Added by P2 for audit A5; used only by the
+// model JSON readers.
 //
 // DateTime.tryParse ROLLS OVER impossible fields: "2026-11-45" becomes
 // 15 December, "2028-02-30" becomes 1 March, "25:00" becomes the next day.
