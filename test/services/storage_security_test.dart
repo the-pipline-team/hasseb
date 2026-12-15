@@ -462,6 +462,50 @@ void main() {
       expect(storage.readCachedRates().keys.toSet(), {'USD', 'GBP'});
     });
   });
+
+  group('reviewer #8: the rate cache is decoded once per stored text', () {
+    final usd = CurrencyRate(
+      currencyCode: 'USD',
+      rate: 54,
+      timestamp: DateTime.utc(2026, 12, 15),
+    );
+
+    test('repeated reads decode once; a change is seen at once', () async {
+      final (storage, prefs) = await openFlaky();
+      await storage.cacheRates([usd]);
+      prefs.getStringCalls = 0;
+      final first = storage.readCachedRate('USD');
+      expect(first, usd);
+      for (var i = 0; i < 9; i++) {
+        // A decode builds new objects; the same instance means no decode.
+        expect(identical(storage.readCachedRate('USD'), first), isTrue);
+      }
+      expect(prefs.getStringCalls, 10, reason: 'text checked every read');
+
+      // Another writer changes the text behind the service's back.
+      final eur = CurrencyRate(
+        currencyCode: 'EUR',
+        rate: 58,
+        timestamp: DateTime.utc(2026, 12, 15),
+      );
+      await prefs.setString(
+        AppConstants.currencyCacheKey,
+        jsonEncode({'EUR': eur.toJson()}),
+      );
+      expect(storage.readCachedRate('USD'), isNull);
+      expect(storage.readCachedRate('EUR'), eur);
+
+      await storage.clearCurrencyCache();
+      expect(storage.readCachedRate('EUR'), isNull);
+    });
+
+    test('readCachedRates returns a copy callers may change', () async {
+      final storage = await open();
+      await storage.cacheRates([usd]);
+      storage.readCachedRates().clear();
+      expect(storage.readCachedRate('USD'), usd);
+    });
+  });
 }
 
 /// SharedPreferences that refuses (returns false for) writes to backup keys,
@@ -503,6 +547,7 @@ class FlakyPrefs implements SharedPreferences {
   final SharedPreferences _inner;
   final Set<String> failing = {};
   bool slow = false;
+  int getStringCalls = 0;
 
   @override
   Future<bool> setString(String key, String value) async {
@@ -524,7 +569,10 @@ class FlakyPrefs implements SharedPreferences {
   Object? get(String key) => _inner.get(key);
 
   @override
-  String? getString(String key) => _inner.getString(key);
+  String? getString(String key) {
+    getStringCalls++;
+    return _inner.getString(key);
+  }
 
   @override
   Set<String> getKeys() => _inner.getKeys();

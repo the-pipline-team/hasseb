@@ -447,16 +447,41 @@ class StorageService {
 
   /// Every valid cached rate, keyed by currency code.
   /// Unreadable entries are ignored (they are only a cache).
-  Map<String, CurrencyRate> readCachedRates() {
+  /// Returns a new map the caller may change.
+  Map<String, CurrencyRate> readCachedRates() => Map.of(_decodedRates());
+
+  /// The last decoded cache, tied to the exact text it came from. Every
+  /// read compares the stored text with [_ratesRaw]: unchanged text (the
+  /// usual case, and the same String object from SharedPreferences' memory)
+  /// skips the JSON decode; any change, from any writer, decodes again. So
+  /// this can never return stale rates. Before this, one getRate decoded
+  /// the whole cache 2–3 times (reviewer #8).
+  String? _ratesRaw;
+  Map<String, CurrencyRate> _ratesDecoded = const {};
+
+  Map<String, CurrencyRate> _decodedRates() {
+    final String? raw;
+    try {
+      raw = _prefs.getString(AppConstants.currencyCacheKey);
+    } catch (_) {
+      return const {}; // a non-string value: unreadable cache
+    }
+    if (raw == null) return const {};
+    if (raw == _ratesRaw) return _ratesDecoded;
+    final decoded = _decodeRates(raw);
+    _ratesRaw = raw;
+    _ratesDecoded = decoded;
+    return decoded;
+  }
+
+  static Map<String, CurrencyRate> _decodeRates(String raw) {
     final Object? decoded;
     try {
-      final raw = _prefs.getString(AppConstants.currencyCacheKey);
-      if (raw == null) return {};
       decoded = jsonDecode(raw);
     } catch (_) {
-      return {};
+      return const {};
     }
-    if (decoded is! Map<String, dynamic>) return {};
+    if (decoded is! Map<String, dynamic>) return const {};
 
     final rates = <String, CurrencyRate>{};
     for (final entry in decoded.entries) {
@@ -470,14 +495,14 @@ class StorageService {
         // Skip just this entry.
       }
     }
-    return rates;
+    return Map.unmodifiable(rates);
   }
 
   /// The cached rate for [currencyCode], or `null` if there is none.
   /// The returned rate always carries its real timestamp, so the UI can show
   /// "rate from 1 Mar 2028, 09:00" when offline.
   CurrencyRate? readCachedRate(String currencyCode) =>
-      readCachedRates()[currencyCode.trim().toUpperCase()];
+      _decodedRates()[currencyCode.trim().toUpperCase()];
 
   /// Stores one real quote. See [cacheRates].
   Future<void> cacheRate(CurrencyRate rate) => cacheRates([rate]);
@@ -518,12 +543,12 @@ class StorageService {
       }
     }
     if (!changed) return;
-    await _writeString(
-      AppConstants.currencyCacheKey,
-      jsonEncode({
-        for (final entry in rates.entries) entry.key: entry.value.toJson(),
-      }),
-    );
+    final encoded = jsonEncode({
+      for (final entry in rates.entries) entry.key: entry.value.toJson(),
+    });
+    // Not remembered here: the next read decodes this text once, so the
+    // memo only ever holds what a real decode returned.
+    await _writeString(AppConstants.currencyCacheKey, encoded);
   }
 
   /// Removes all cached rates.
