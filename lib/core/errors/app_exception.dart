@@ -122,9 +122,13 @@ class AppException implements Exception {
     AppErrorCode.unknown => 'Something went wrong.',
   };
 
+  /// Safe for logs and crash reports (audit A4): prints the code, the
+  /// developer [message] and only the TYPE of [cause]. The cause itself can
+  /// hold raw stored JSON (expense titles and notes) or a network response,
+  /// so its text is never included. Debuggers can still inspect [cause].
   @override
   String toString() {
-    final causeText = cause == null ? '' : ' (cause: $cause)';
+    final causeText = cause == null ? '' : ' (cause: ${cause.runtimeType})';
     return 'AppException(${code.name}): $message$causeText';
   }
 }
