@@ -23,91 +23,19 @@ import 'package:hasseb/models/currency_rate.dart';
 import 'package:hasseb/models/expense.dart';
 import 'package:hasseb/services/currency_service.dart';
 import 'package:hasseb/services/storage_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
-import 'package:shared_preferences_platform_interface/types.dart';
+
+import '../support/failing_store.dart';
 
 const march = 'expenses_2028_03';
 const february = 'expenses_2028_02';
 const journal = AppConstants.pendingWriteKey;
 const rates = AppConstants.currencyCacheKey;
 
-/// The device's storage. Keys are app keys (without `flutter.`).
-class FailingStore extends SharedPreferencesStorePlatform {
-  final InMemorySharedPreferencesStore _disk =
-      InMemorySharedPreferencesStore.empty();
-
-  final Set<String> refuseSet = {}; // setValue returns false
-  final Set<String> throwSet = {}; // setValue throws
-  final Set<String> refuseRemove = {};
-  final Set<String> throwRemove = {};
-  bool refuseAllWrites = false;
-  bool failReads = false; // getAll throws (reload fails)
-  /// A refused remove also makes the re-read that follows it fail.
-  bool failReadsWhenRemoveRefused = false;
-
-  /// setValue for these keys waits for the completer (a slow platform).
-  final Map<String, Completer<void>> gates = {};
-
-  static String _app(String key) => key.substring('flutter.'.length);
-
-  void heal() {
-    refuseSet.clear();
-    throwSet.clear();
-    refuseRemove.clear();
-    throwRemove.clear();
-    refuseAllWrites = false;
-    failReads = false;
-    failReadsWhenRemoveRefused = false;
-  }
-
-  @override
-  Future<bool> setValue(String valueType, String key, Object value) async {
-    final gate = gates[_app(key)];
-    if (gate != null) await gate.future;
-    if (throwSet.contains(_app(key))) throw StateError('disk error');
-    if (refuseAllWrites || refuseSet.contains(_app(key))) return false;
-    return _disk.setValue(valueType, key, value);
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    if (throwRemove.contains(_app(key))) throw StateError('disk error');
-    if (refuseAllWrites || refuseRemove.contains(_app(key))) {
-      if (failReadsWhenRemoveRefused) failReads = true;
-      return false;
-    }
-    return _disk.remove(key);
-  }
-
-  @override
-  Future<bool> clear() => _disk.clear();
-
-  @override
-  Future<Map<String, Object>> getAll() async {
-    if (failReads) throw StateError('read error');
-    return _disk.getAll();
-  }
-
-  @override
-  Future<Map<String, Object>> getAllWithParameters(
-    GetAllParameters parameters,
-  ) async {
-    if (failReads) throw StateError('read error');
-    return _disk.getAllWithParameters(parameters);
-  }
-
-  /// What is really stored, read directly from the platform.
-  Future<Object?> stored(String key) async =>
-      (await _disk.getAll())['flutter.$key'];
-}
-
 late FailingStore store;
 
 /// A new app process: new SharedPreferences over the same device storage.
 Future<StorageService> open() {
-  SharedPreferences.resetStatic();
-  SharedPreferencesStorePlatform.instance = store;
+  useStore(store);
   return StorageService.create();
 }
 

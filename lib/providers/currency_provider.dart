@@ -49,14 +49,25 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/errors/app_exception.dart';
 import '../services/currency_service.dart';
+import 'storage_provider.dart';
 
-final currencyServiceProvider = Provider<CurrencyService>(
-  (ref) => throw UnimplementedError(
-    'currencyServiceProvider must be overridden with a CurrencyService '
-    'until P1 storageProvider exists (see currency_provider.dart)',
-  ),
-);
+/// The app's one CurrencyService, on the app's one StorageService. Built
+/// only from storage that is OPEN (AsyncData, not loading or failed), so it
+/// never holds an instance that is being replaced. Before that it throws
+/// AppException(storageRead): currencyProvider shows an error, EGP entry
+/// is unaffected. Rebuilt (fresh session memory) if storage is re-created.
+final currencyServiceProvider = Provider<CurrencyService>((ref) {
+  final storage = ref.watch(storageProvider);
+  if (storage.isLoading || storage.hasError || !storage.hasValue) {
+    throw const AppException(
+      AppErrorCode.storageRead,
+      'Storage is not open yet',
+    );
+  }
+  return CurrencyService(storage.requireValue);
+}, retry: noRetry);
 
 /// How long an open form may show a preview before it is asked again.
 /// Overridable in tests.
@@ -86,15 +97,50 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
   /// newest, so a slow older one never replaces newer state (audit R4-2).
   int _generation = 0;
 
+  /// The newest lookup (of generation [_generation]), so an older [build]
+  /// can hand over to it.
+  Future<RateQuote>? _newest;
+
   @override
   Future<RateQuote> build() async {
     ref.onDispose(_cancelExpiry); // registered before any await
     final generation = ++_generation;
-    final quote = await ref
-        .watch(currencyServiceProvider)
-        .getRate(currencyCode);
-    if (generation == _generation) _armExpiry();
-    return quote;
+    final lookup = ref.watch(currencyServiceProvider).getRate(currencyCode);
+    _newest = lookup;
+    try {
+      final quote = await lookup;
+      if (generation == _generation) {
+        _armExpiry();
+        return quote;
+      }
+    } catch (_) {
+      // Still the newest: this failure is the state (original stack kept).
+      if (generation == _generation) rethrow;
+      // AUDIT 10 R10-1: superseded. An older lookup's ERROR must not
+      // replace a newer decision either; fall through to the newest.
+    }
+    // AUDIT 8/9 R8-1: a newer lookup (quoteForSave) started while this one
+    // was open. Riverpod publishes whatever build() returns or throws, so
+    // this older outcome would replace the save decision on screen. Return
+    // the newest lookup's outcome instead (its quote, or its error).
+    return _newestOutcome();
+  }
+
+  /// Waits for the newest lookup and returns its quote or rethrows its
+  /// error (original stack trace). If it is itself superseded while
+  /// waiting, success OR failure, follows the newer one, until the lookup
+  /// that is still the newest when it finishes.
+  Future<RateQuote> _newestOutcome() async {
+    while (true) {
+      final generation = _generation;
+      final lookup = _newest!;
+      try {
+        final quote = await lookup;
+        if (generation == _generation) return quote;
+      } catch (_) {
+        if (generation == _generation) rethrow;
+      }
+    }
   }
 
   /// A fresh service decision for the moment a rate is frozen into an
@@ -118,8 +164,10 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
     final service = ref.read(currencyServiceProvider); // read before await
     _cancelExpiry();
     final generation = ++_generation;
+    final lookup = service.getRate(currencyCode, forSave: true);
+    _newest = lookup;
     try {
-      final quote = await service.getRate(currencyCode, forSave: true);
+      final quote = await lookup;
       if (ref.mounted && generation == _generation) {
         state = AsyncData(quote);
         _armExpiry();
