@@ -26,6 +26,7 @@
 //
 // PURE DART — no Flutter imports.
 
+import '../core/utils/strict_date_time.dart';
 import '../enums/category.dart';
 import '../enums/wallet.dart';
 import 'currency_rate.dart';
@@ -419,7 +420,9 @@ double _readDouble(Map<String, dynamic> json, String key) {
 DateTime _readDateTime(Map<String, dynamic> json, String key) {
   final value = json[key];
   if (value is String) {
-    final parsed = DateTime.tryParse(value);
+    // Strict: an impossible date like 2026-11-45 is rejected, not rolled
+    // over into a real-looking one (audit A5).
+    final parsed = tryParseStrictDateTime(value);
     if (parsed != null) return parsed;
   }
   throw FormatException('Field "$key" must be an ISO-8601 date-time', value);

@@ -115,10 +115,13 @@ class CountingStorage extends StorageService {
   final written = <CurrencyRate>[];
 
   @override
-  Future<void> cacheRates(Iterable<CurrencyRate> newRates) async {
+  Future<void> cacheRates(
+    Iterable<CurrencyRate> newRates, {
+    bool Function(CurrencyRate existing)? isReplaceable,
+  }) async {
     writes++;
     written.addAll(newRates);
-    await super.cacheRates(newRates);
+    await super.cacheRates(newRates, isReplaceable: isReplaceable);
   }
 }
 
@@ -168,8 +171,10 @@ class FailingCacheStorage extends StorageService {
   FailingCacheStorage(super.prefs);
 
   @override
-  Future<void> cacheRates(Iterable<CurrencyRate> newRates) async =>
-      throw const AppException(AppErrorCode.storageWrite, 'disk full');
+  Future<void> cacheRates(
+    Iterable<CurrencyRate> newRates, {
+    bool Function(CurrencyRate existing)? isReplaceable,
+  }) async => throw const AppException(AppErrorCode.storageWrite, 'disk full');
 }
 
 late FakeAdapter adapter;
@@ -513,20 +518,26 @@ void main() {
           clock: () => fixtureTime.add(const Duration(hours: 25)),
         );
 
-    test('equal timestamps, different rates → the stored quote, and offline '
-        'later agrees', () async {
+    test('equal timestamps, different rates → live wins, storage is '
+        'replaced, offline and restart agree (S1)', () async {
       final store = await sharedStore([usdAt(fixtureTime)]);
       final quote = await at25h(
         store,
         FakeAdapter(json: realResponse()),
       ).getRate('USD');
-      expect(quote.isCached, isTrue);
-      expect(quote.rate.rate, 50);
+      expect(quote.isCached, isFalse);
+      expect(quote.rate.rate, closeTo(54.2564, 0.0001));
       final offline = await at25h(
         store,
         FakeAdapter(error: DioExceptionType.connectionError),
       ).getRate('USD');
       expect(offline.rate, quote.rate, reason: 'online and offline agree');
+      final prefs = await SharedPreferences.getInstance();
+      final afterRestart = await at25h(
+        StorageService(prefs),
+        FakeAdapter(error: DioExceptionType.connectionError),
+      ).getRate('USD');
+      expect(afterRestart.rate, quote.rate, reason: 'restart agrees');
     });
 
     test('equal timestamps, same quote → live', () async {
@@ -1081,6 +1092,51 @@ void main() {
     );
   });
 
+  group('S1: invalid stored entries are repaired by a refresh', () {
+    final invalid = {
+      '20 h ahead': usdAt(testNow.add(const Duration(hours: 20))),
+      '400 days ahead': usdAt(testNow.add(const Duration(days: 400))),
+      'rate 100,000,000, 2 h old': usdAt(
+        testNow.subtract(const Duration(hours: 2)),
+        rate: 100000000,
+      ),
+    };
+    invalid.forEach((name, bad) {
+      test('$name: an EUR refresh repairs USD; offline then gives the valid '
+          'quote and never reverts later', () async {
+        final store = await sharedStore([
+          bad,
+          usdAt(DateTime.utc(2026, 12, 1)).copyWithCode('EUR'),
+        ]);
+        await serviceOn(
+          store,
+          FakeAdapter(json: realResponse()),
+        ).getRate('EUR');
+        final usd = store.readCachedRate('USD')!;
+        expect(usd.timestamp, fixtureTime, reason: 'bad entry replaced');
+        // Offline now, and again after the clock passes the old bad time.
+        for (final later in [testNow, testNow.add(const Duration(days: 401))]) {
+          final offline = await CurrencyService(
+            store,
+            adapter: FakeAdapter(error: DioExceptionType.connectionError),
+            clock: () => later,
+          ).getRate('USD');
+          expect(offline.rate, usd, reason: '$later');
+        }
+      });
+    });
+
+    test('a valid stored entry is never replaced by an older quote', () async {
+      final newer = usdAt(testNow.subtract(const Duration(hours: 30)));
+      final store = await sharedStore([newer]);
+      await serviceOn(
+        store,
+        FakeAdapter(json: responseAt(DateTime.utc(2026, 12, 1))),
+      ).getRate('EUR');
+      expect(store.readCachedRate('USD'), newer);
+    });
+  });
+
   group('N7: response size and total time are limited', () {
     Future<AppException> fetchError(
       StreamAdapter server, {
@@ -1286,6 +1342,11 @@ void main() {
       expect(store.readCachedRates(), isEmpty);
     });
   });
+}
+
+extension on CurrencyRate {
+  CurrencyRate copyWithCode(String code) =>
+      CurrencyRate(currencyCode: code, rate: rate, timestamp: timestamp);
 }
 
 /// A server whose body is any byte stream (status 200).
