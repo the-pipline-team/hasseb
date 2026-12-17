@@ -69,9 +69,9 @@ abstract final class AppTheme {
       fontFamily: AppTypography.fontFamily,
       colorScheme: colorScheme,
       textTheme: textTheme,
-      // AtmosphericBackground (P3-T2) draws the sky gradient per route;
-      // the solid token prevents black windows/transitions.
-      scaffoldBackgroundColor: colors.background,
+      // AtmosphericBackground paints the sky gradient behind transparent
+      // scaffolds while canvasColor keeps menus, dialogs, and drawers opaque.
+      scaffoldBackgroundColor: Colors.transparent,
       canvasColor: colors.surface,
       cardColor: colors.glass,
       dividerColor: colors.glassBorder,

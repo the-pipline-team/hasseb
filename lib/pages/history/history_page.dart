@@ -1,2 +1,11 @@
-// TODO(P5; Expenses and History; implement search/filter/grouped list/pagination/delete/Undo):
-// TODO(P5 dependencies: P1 expense provider, P2 history providers, P3 ExpenseRow/theme):
+import 'package:material_ui/material_ui.dart';
+
+/// Placeholder history page.
+class HistoryPage extends StatelessWidget {
+  const HistoryPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(body: Center(child: Text('HistoryPage')));
+  }
+}
