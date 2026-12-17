@@ -84,21 +84,21 @@ class _StyleConfig {
         return _StyleConfig(
           background: colorScheme.primary,
           labelColor: colorScheme.onPrimary,
-          metaColor: colorScheme.onPrimary.withValues(alpha: 0.7),
+          metaColor: colorScheme.onPrimary.withValues(alpha: 0.72),
         );
       case PillButtonStyle.glass:
         return _StyleConfig(
           background: colors.glass,
           border: Border.all(color: colors.glassBorder),
           labelColor: colors.onGlass,
-          metaColor: colors.onGlass.withValues(alpha: 0.7),
+          metaColor: colors.onGlass.withValues(alpha: 0.72),
         );
       case PillButtonStyle.danger:
         return _StyleConfig(
           background: Colors.transparent,
           border: Border.all(color: colors.coralText),
           labelColor: colors.coralText,
-          metaColor: colors.coralText.withValues(alpha: 0.7),
+          metaColor: colors.coralText.withValues(alpha: 0.72),
         );
     }
   }
@@ -143,31 +143,35 @@ class _Content extends StatelessWidget {
       );
     }
     return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[
-          _IconCircle(color: labelColor, child: icon!),
-          const SizedBox(width: AppSpacing.sm),
-        ],
+      children: <Widget>[
         Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.labelLg.copyWith(color: labelColor),
-              ),
-              const SizedBox(height: AppSpacing.xs / 2),
-              Text(
-                meta!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.labelSm.copyWith(color: metaColor),
+          child: Row(
+            children: <Widget>[
+              if (icon != null) ...<Widget>[
+                _IconCircle(color: labelColor, child: icon!),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.labelLg.copyWith(color: labelColor),
+                ),
               ),
             ],
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 96),
+          child: Text(
+            meta!,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: AppTypography.labelSm.copyWith(color: metaColor),
           ),
         ),
       ],

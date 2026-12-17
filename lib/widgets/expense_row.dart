@@ -39,14 +39,16 @@ class ExpenseRow extends StatelessWidget {
           onTap: onTap,
           borderRadius: borderRadius,
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm,
+            padding: EdgeInsets.fromLTRB(
+              14,
+              AppSpacing.sm,
+              onDelete != null ? 6 : 14,
+              AppSpacing.sm,
             ),
             child: Row(
               children: <Widget>[
                 _LeadingIcon(icon: icon),
-                const SizedBox(width: AppSpacing.sm),
+                const SizedBox(width: 10),
                 Expanded(
                   child: _TitleColumn(title: title, subtitle: subtitle),
                 ),
@@ -57,18 +59,25 @@ class ExpenseRow extends StatelessWidget {
                 ),
                 if (onDelete != null) ...<Widget>[
                   const SizedBox(width: AppSpacing.xs),
-                  IconButton(
-                    onPressed: onDelete,
-                    tooltip: 'Delete',
-                    icon: const Icon(Icons.delete_outline),
-                    iconSize: 20,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 36,
-                    ),
-                    style: IconButton.styleFrom(
-                      foregroundColor: colors.coralText,
+                  SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: IconButton(
+                      onPressed: onDelete,
+                      tooltip: 'Delete',
+                      icon: const Icon(Icons.delete_outline),
+                      iconSize: 20,
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      style: IconButton.styleFrom(
+                        foregroundColor: colors.coralText,
+                        minimumSize: const Size(36, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                     ),
                   ),
                 ],

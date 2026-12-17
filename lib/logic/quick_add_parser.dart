@@ -293,9 +293,11 @@ const Map<String, ExpenseCategory> _keywords = {
   'food': ExpenseCategory.food, 'lunch': ExpenseCategory.food,
   'breakfast': ExpenseCategory.food, 'dinner': ExpenseCategory.food,
   'coffee': ExpenseCategory.food, 'snack': ExpenseCategory.food,
+  'koshary': ExpenseCategory.food, 'tea': ExpenseCategory.food,
   'أكل': ExpenseCategory.food, 'اكل': ExpenseCategory.food,
   'غدا': ExpenseCategory.food, 'فطار': ExpenseCategory.food,
   'عشا': ExpenseCategory.food, 'قهوة': ExpenseCategory.food,
+  'كشري': ExpenseCategory.food, 'شاي': ExpenseCategory.food,
   'akl': ExpenseCategory.food, 'fetar': ExpenseCategory.food,
   // Transport
   'uber': ExpenseCategory.transport, 'taxi': ExpenseCategory.transport,

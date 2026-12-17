@@ -86,4 +86,30 @@ void main() {
       expect(find.byTooltip('Delete'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'renders Transport · 09:04 alongside EGP 99,999.00 with zero overflow',
+    (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          ExpenseRow(
+            title: 'car',
+            subtitle: 'Transport · 09:04',
+            amountText: 'EGP 99,999.00',
+            icon: Icons.directions_bus_outlined,
+            onTap: () {},
+            onDelete: () {},
+          ),
+          width: 360,
+        ),
+      );
+
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('car'), findsOneWidget);
+      expect(find.text('Transport · 09:04'), findsOneWidget);
+      expect(find.text('EGP 99,999.00'), findsOneWidget);
+      expect(tester.getSize(find.byTooltip('Delete')).width, 36);
+    },
+  );
 }
