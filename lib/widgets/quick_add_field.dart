@@ -90,8 +90,10 @@ class _QuickAddFieldState extends State<QuickAddField> {
                   child: TextField(
                     controller: _controller,
                     focusNode: _focusNode,
-                    enabled: isInteractive,
+                    enabled: widget.enabled,
+                    readOnly: _isSubmitting,
                     textInputAction: TextInputAction.send,
+                    onEditingComplete: () {},
                     onSubmitted: (_) => _handleSubmit(),
                     style: AppTypography.bodyMd.copyWith(
                       color: colors.onSurface,

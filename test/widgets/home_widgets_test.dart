@@ -196,6 +196,53 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'renders with zero vertical clip or overflow under 2.0x text scaling at 320px',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2.0)),
+              child: child!,
+            ),
+            home: AtmosphericBackground(
+              child: Scaffold(
+                body: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: PillButton(
+                      label: 'Add expense',
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      meta: '30 sec',
+                      style: PillButtonStyle.primary,
+                      onPressed: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final buttonRect = tester.getRect(find.byType(PillButton));
+        final labelRect = tester.getRect(find.text('Add expense'));
+        expect(buttonRect.height, greaterThan(48.0));
+        expect(labelRect.top, greaterThanOrEqualTo(buttonRect.top));
+        expect(labelRect.bottom, lessThanOrEqualTo(buttonRect.bottom));
+      },
+    );
   });
 
   group('AllowanceCountdown', () {
@@ -301,5 +348,43 @@ void main() {
         );
       },
     );
+
+    testWidgets('retains focus when onSubmit returns false', (tester) async {
+      var returnValue = false;
+
+      await tester.pumpWidget(
+        _wrap(QuickAddField(onSubmit: (_) async => returnValue)),
+      );
+
+      final fieldFinder = find.byType(TextField);
+      await tester.tap(fieldFinder);
+      await tester.pump();
+      await tester.enterText(fieldFinder, 'invalid entry');
+      await tester.pump();
+
+      final focusNode = tester.widget<TextField>(fieldFinder).focusNode!;
+      expect(focusNode.hasFocus, isTrue);
+
+      // Submit via Send button with validation failure -> keeps focus.
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isTrue);
+      expect(
+        tester.widget<TextField>(fieldFinder).controller?.text,
+        'invalid entry',
+      );
+
+      // Submit via keyboard Send action with validation failure -> keeps focus.
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isTrue);
+
+      // Valid submit clears text and releases focus.
+      returnValue = true;
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isFalse);
+      expect(tester.widget<TextField>(fieldFinder).controller?.text, isEmpty);
+    });
   });
 }

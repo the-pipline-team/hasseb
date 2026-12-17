@@ -57,8 +57,12 @@ void main() {
       final imageFinder = find.byType(Image);
       expect(imageFinder, findsOneWidget);
       final imageWidget = tester.widget<Image>(imageFinder);
+      final imageProvider = imageWidget.image;
+      final resolvedProvider = imageProvider is ResizeImage
+          ? imageProvider.imageProvider
+          : imageProvider;
       expect(
-        imageWidget.image,
+        resolvedProvider,
         isA<AssetImage>().having(
           (asset) => asset.assetName,
           'assetName',

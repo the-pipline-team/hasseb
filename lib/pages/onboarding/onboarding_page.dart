@@ -30,20 +30,12 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 
   int _selectedDay = AppSettings.minAllowanceDay;
   bool _isSaving = false;
-  bool _isBudgetValid = false;
 
   @override
   void dispose() {
     _budgetController.dispose();
     _budgetFocusNode.dispose();
     super.dispose();
-  }
-
-  void _onBudgetChanged(String value) {
-    final isValid = ExpenseValidator.monthlyBudget(value) == null;
-    if (isValid != _isBudgetValid) {
-      setState(() => _isBudgetValid = isValid);
-    }
   }
 
   void _selectDay(int day) {
@@ -124,7 +116,6 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                       _MonthlyAllowanceCard(
                         controller: _budgetController,
                         focusNode: _budgetFocusNode,
-                        onChanged: _onBudgetChanged,
                         onSubmitted: _submit,
                       ),
                       const SizedBox(height: AppSpacing.md),
@@ -184,6 +175,8 @@ class _HeaderRow extends StatelessWidget {
                   'assets/icons/appicon.png',
                   width: 32,
                   height: 32,
+                  cacheWidth: 96,
+                  cacheHeight: 96,
                   fit: BoxFit.cover,
                 ),
               ),
@@ -267,13 +260,11 @@ class _MonthlyAllowanceCard extends StatelessWidget {
   const _MonthlyAllowanceCard({
     required this.controller,
     required this.focusNode,
-    required this.onChanged,
     required this.onSubmitted,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
-  final ValueChanged<String> onChanged;
   final VoidCallback onSubmitted;
 
   @override
@@ -295,7 +286,6 @@ class _MonthlyAllowanceCard extends StatelessWidget {
             textInputAction: TextInputAction.done,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: ExpenseValidator.monthlyBudget,
-            onChanged: onChanged,
             onFieldSubmitted: (_) => onSubmitted(),
             style: AppTypography.tabular(
               AppTypography.displayLgMobile.copyWith(color: colors.onSurface),
@@ -539,68 +529,75 @@ class _DayPickerSheet extends StatelessWidget {
       (index) => index + AppSettings.minAllowanceDay,
     );
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppRadius.lg),
-        ),
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
       ),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.pageMargin,
-            AppSpacing.md,
-            AppSpacing.pageMargin,
-            AppSpacing.xl,
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AppRadius.lg),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: colors.track,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.pageMargin,
+              AppSpacing.md,
+              AppSpacing.pageMargin,
+              AppSpacing.xl,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.track,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                'Choose allowance day',
-                style: AppTypography.titleMd.copyWith(color: colors.onSurface),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                'Pick any day from 1 to 28 so every month has a reset date.',
-                style: AppTypography.bodySm.copyWith(
-                  color: colors.onSurfaceMuted,
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Choose allowance day',
+                  style: AppTypography.titleMd.copyWith(
+                    color: colors.onSurface,
+                  ),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              GridView.count(
-                crossAxisCount: 4,
-                mainAxisSpacing: AppSpacing.sm,
-                crossAxisSpacing: AppSpacing.sm,
-                childAspectRatio: 1.6,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                children: <Widget>[
-                  for (final day in days)
-                    _SheetDayTile(
-                      day: day,
-                      selected: day == selectedDay,
-                      primaryColor: colorScheme.primary,
-                      onPrimaryColor: colorScheme.onPrimary,
-                      onTap: () => Navigator.of(context).pop(day),
-                    ),
-                ],
-              ),
-            ],
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Pick any day from 1 to 28 so every month has a reset date.',
+                  style: AppTypography.bodySm.copyWith(
+                    color: colors.onSurfaceMuted,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                GridView.count(
+                  crossAxisCount: 4,
+                  mainAxisSpacing: AppSpacing.sm,
+                  crossAxisSpacing: AppSpacing.sm,
+                  childAspectRatio: 1.6,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: <Widget>[
+                    for (final day in days)
+                      _SheetDayTile(
+                        day: day,
+                        selected: day == selectedDay,
+                        primaryColor: colorScheme.primary,
+                        onPrimaryColor: colorScheme.onPrimary,
+                        onTap: () => Navigator.of(context).pop(day),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -627,22 +624,27 @@ class _SheetDayTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final borderRadius = BorderRadius.circular(AppRadius.base);
-    return Material(
-      type: MaterialType.transparency,
-      child: Ink(
-        decoration: BoxDecoration(
-          color: selected ? primaryColor : colors.glass,
-          border: selected ? null : Border.all(color: colors.glassBorder),
-          borderRadius: borderRadius,
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: borderRadius,
-          child: Center(
-            child: Text(
-              '$day',
-              style: AppTypography.labelLg.copyWith(
-                color: selected ? onPrimaryColor : colors.onSurface,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Day $day',
+      child: Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: selected ? primaryColor : colors.glass,
+            border: selected ? null : Border.all(color: colors.glassBorder),
+            borderRadius: borderRadius,
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: borderRadius,
+            child: Center(
+              child: Text(
+                '$day',
+                style: AppTypography.labelLg.copyWith(
+                  color: selected ? onPrimaryColor : colors.onSurface,
+                ),
               ),
             ),
           ),

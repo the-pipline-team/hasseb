@@ -112,4 +112,42 @@ void main() {
       expect(tester.getSize(find.byTooltip('Delete')).width, 36);
     },
   );
+
+  testWidgets(
+    'renders with zero overflow at 320px width under 2.0x text scaling',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: ExpenseRow(
+                  title: 'Supermarket Weekly Groceries And Household Supplies',
+                  subtitle: 'Food · 18:45',
+                  amountText: 'EGP 99,999.00',
+                  secondaryAmountText: 'USD 2,000.00',
+                  icon: Icons.shopping_cart_outlined,
+                  onTap: () {},
+                  onDelete: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('EGP 99,999.00'), findsOneWidget);
+      expect(find.text('USD 2,000.00'), findsOneWidget);
+      expect(find.byTooltip('Delete'), findsOneWidget);
+    },
+  );
 }

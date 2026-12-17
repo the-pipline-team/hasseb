@@ -34,7 +34,6 @@ class PillButton extends StatelessWidget {
     final button = Material(
       type: MaterialType.transparency,
       child: Ink(
-        height: 48,
         decoration: BoxDecoration(
           color: config.background,
           borderRadius: borderRadius,
@@ -44,8 +43,12 @@ class PillButton extends StatelessWidget {
           onTap: enabled ? onPressed : null,
           borderRadius: borderRadius,
           child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
             alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.sm,
+            ),
             child: _Content(
               label: label,
               icon: icon,

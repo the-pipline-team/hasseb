@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
@@ -45,43 +47,64 @@ class ExpenseRow extends StatelessWidget {
               onDelete != null ? 6 : 14,
               AppSpacing.sm,
             ),
-            child: Row(
-              children: <Widget>[
-                _LeadingIcon(icon: icon),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _TitleColumn(title: title, subtitle: subtitle),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                _AmountColumn(
-                  amountText: amountText,
-                  secondaryAmountText: secondaryAmountText,
-                ),
-                if (onDelete != null) ...<Widget>[
-                  const SizedBox(width: AppSpacing.xs),
-                  SizedBox(
-                    width: 36,
-                    height: 36,
-                    child: IconButton(
-                      onPressed: onDelete,
-                      tooltip: 'Delete',
-                      icon: const Icon(Icons.delete_outline),
-                      iconSize: 20,
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 36,
-                      ),
-                      style: IconButton.styleFrom(
-                        foregroundColor: colors.coralText,
-                        minimumSize: const Size(36, 36),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final reservedChrome =
+                    40 +
+                    10 +
+                    AppSpacing.sm +
+                    (onDelete != null ? AppSpacing.xs + 36 : 0);
+                final maxAmountWidth = constraints.hasBoundedWidth
+                    ? math.min(
+                        136.0,
+                        math.max(
+                          0.0,
+                          (constraints.maxWidth - reservedChrome) * 0.48,
+                        ),
+                      )
+                    : 136.0;
+                return Row(
+                  children: <Widget>[
+                    _LeadingIcon(icon: icon),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _TitleColumn(title: title, subtitle: subtitle),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxAmountWidth),
+                      child: _AmountColumn(
+                        amountText: amountText,
+                        secondaryAmountText: secondaryAmountText,
                       ),
                     ),
-                  ),
-                ],
-              ],
+                    if (onDelete != null) ...<Widget>[
+                      const SizedBox(width: AppSpacing.xs),
+                      SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: IconButton(
+                          onPressed: onDelete,
+                          tooltip: 'Delete',
+                          icon: const Icon(Icons.delete_outline),
+                          iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          style: IconButton.styleFrom(
+                            foregroundColor: colors.coralText,
+                            minimumSize: const Size(36, 36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -157,25 +180,31 @@ class _AmountColumn extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: <Widget>[
-        Text(
-          amountText,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.end,
-          style: AppTypography.tabular(AppTypography.labelLg)
-              .copyWith(color: colors.onSurface),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text(
+            amountText,
+            maxLines: 1,
+            softWrap: false,
+            textAlign: TextAlign.end,
+            style: AppTypography.tabular(AppTypography.labelLg)
+                .copyWith(color: colors.onSurface),
+          ),
         ),
         if (secondaryAmountText != null) ...<Widget>[
           const SizedBox(height: AppSpacing.xs / 2),
-          Text(
-            secondaryAmountText!,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.end,
-            style: AppTypography.tabular(AppTypography.labelSm)
-                .copyWith(color: colors.onSurfaceMuted),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              secondaryAmountText!,
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.end,
+              style: AppTypography.tabular(AppTypography.labelSm)
+                  .copyWith(color: colors.onSurfaceMuted),
+            ),
           ),
         ],
       ],
