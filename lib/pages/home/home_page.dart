@@ -46,6 +46,7 @@ class HomePage extends ConsumerStatefulWidget {
 }
 
 class _HomePageState extends ConsumerState<HomePage> {
+  final Set<String> _deletingIds = <String>{};
   bool _isDismissingWarnings = false;
 
   Future<void> _dismissWarnings() async {
@@ -64,7 +65,13 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   Future<bool> _handleQuickAdd(String rawInput) async {
-    final parsed = _parseQuickAdd(rawInput);
+    final (:parsed, :needsReview) = _parseQuickAdd(rawInput);
+    if (needsReview) {
+      _showSnackBar(
+        'Use "Add expense" for foreign currency or special formats.',
+      );
+      return false;
+    }
     if (parsed == null) {
       _showSnackBar('Enter a title and amount, like "Koshary 45"');
       return false;
@@ -108,38 +115,76 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   Future<void> _deleteExpense(Expense expense) async {
+    if (!_deletingIds.add(expense.id)) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      final deleted = await ref
+      final deleted = await container
           .read(expensesProvider.notifier)
           .delete(expense.id);
       if (!mounted) return;
+      final fallbackMargin = _snackBarMargin(context);
       _showHomeSnackBar(
         context,
+        messenger: messenger,
         message: 'Deleted "${deleted.title}"',
         duration: const Duration(seconds: 3),
         action: SnackBarAction(
           label: 'Undo',
-          onPressed: () => _undoDelete(deleted),
+          onPressed: () => _undoDelete(
+            container: container,
+            messenger: messenger,
+            deleted: deleted,
+            fallbackMargin: fallbackMargin,
+          ),
         ),
       );
     } catch (error) {
       if (!mounted) return;
       _showSnackBar(_friendlyError(error, 'Could not delete expense.'));
+    } finally {
+      _deletingIds.remove(expense.id);
     }
   }
 
-  Future<void> _undoDelete(Expense deleted) async {
+  Future<void> _undoDelete({
+    required ProviderContainer container,
+    required ScaffoldMessengerState messenger,
+    required Expense deleted,
+    required EdgeInsets fallbackMargin,
+  }) async {
     try {
-      await ref.read(expensesProvider.notifier).undo(deleted);
+      await container.read(expensesProvider.notifier).undo(deleted);
     } catch (error) {
-      if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not restore expense.'));
+      if (!messenger.mounted) return;
+      final margin = mounted ? _snackBarMargin(context) : fallbackMargin;
+      _presentSnackBar(
+        messenger,
+        message: _friendlyError(error, 'Could not restore expense.'),
+        margin: margin,
+      );
     }
   }
 
   void _retryLoad() {
     ref.invalidate(expensesProvider);
     ref.invalidate(settingsProvider);
+  }
+
+  double _quickAddBottomOffset(BuildContext context) {
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return keyboardOpen
+        ? AppSpacing.sm
+        : FloatingNavBar.reservedHeight + MediaQuery.paddingOf(context).bottom;
+  }
+
+  EdgeInsets _snackBarMargin(BuildContext context) {
+    return EdgeInsets.fromLTRB(
+      AppSpacing.md,
+      0,
+      AppSpacing.md,
+      _quickAddBottomOffset(context) + 64,
+    );
   }
 
   void _showSnackBar(String message) {
@@ -151,22 +196,25 @@ class _HomePageState extends ConsumerState<HomePage> {
     required String message,
     Duration duration = const Duration(seconds: 4),
     SnackBarAction? action,
+    ScaffoldMessengerState? messenger,
   }) {
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final margin = keyboardOpen
-        ? const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            0,
-            AppSpacing.md,
-            AppSpacing.md,
-          )
-        : const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            0,
-            AppSpacing.md,
-            FloatingNavBar.reservedHeight + 68,
-          );
-    ScaffoldMessenger.of(context)
+    _presentSnackBar(
+      messenger ?? ScaffoldMessenger.of(context),
+      message: message,
+      margin: _snackBarMargin(context),
+      duration: duration,
+      action: action,
+    );
+  }
+
+  void _presentSnackBar(
+    ScaffoldMessengerState messenger, {
+    required String message,
+    required EdgeInsets margin,
+    Duration duration = const Duration(seconds: 4),
+    SnackBarAction? action,
+  }) {
+    messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
@@ -183,17 +231,21 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget build(BuildContext context) {
     final today = ref.watch(todayProvider);
     final startupAsync = ref.watch(initialLoadProvider);
+    final expensesAsync = ref.watch(expensesProvider);
     final dailyLimitAsync = ref.watch(dailyLimitProvider);
     final todayExpensesAsync = ref.watch(todayExpensesProvider);
     final settingsAsync = ref.watch(settingsProvider);
     final daysLeftAsync = ref.watch(daysLeftProvider);
 
     final warnings = startupAsync.value?.warnings ?? const <AppException>[];
-    final error = _firstError(
-      dailyLimitAsync,
-      settingsAsync,
-      todayExpensesAsync,
-    );
+    final isReloadingAfterError =
+        (expensesAsync.isLoading &&
+            (!expensesAsync.hasValue || expensesAsync.hasError)) ||
+        (settingsAsync.isLoading &&
+            (!settingsAsync.hasValue || settingsAsync.hasError));
+    final error = isReloadingAfterError
+        ? null
+        : _firstError(dailyLimitAsync, settingsAsync, todayExpensesAsync);
     final hasData =
         error == null &&
         dailyLimitAsync.hasValue &&
@@ -217,10 +269,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final horizontalPadding = screenWidth < 360
         ? AppSpacing.md
         : AppSpacing.pageMargin;
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final bottomClearance = keyboardOpen
-        ? AppSpacing.sm
-        : FloatingNavBar.reservedHeight + MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = _quickAddBottomOffset(context);
     final bottomScrimHeight = bottomClearance + 76;
 
     return Scaffold(
@@ -316,9 +365,12 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
           ),
           Expanded(
-            child: ErrorView(
-              message: _friendlyError(error, 'Could not load your budget.'),
-              onRetry: _retryLoad,
+            child: _buildScrollableStateChild(
+              context,
+              ErrorView(
+                message: _friendlyError(error, 'Could not load your budget.'),
+                onRetry: _retryLoad,
+              ),
             ),
           ),
         ],
@@ -346,9 +398,10 @@ class _HomePageState extends ConsumerState<HomePage> {
               onOpenSettings: () => context.go(AppRoutes.settings),
             ),
           ),
-          const Expanded(
-            child: Center(
-              child: Padding(
+          Expanded(
+            child: _buildScrollableStateChild(
+              context,
+              const Padding(
                 padding: EdgeInsets.all(AppSpacing.xl),
                 child: LoadingView(message: 'Calculating your daily target...'),
               ),
@@ -459,7 +512,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                             expense.currencyCode,
                           ),
                     icon: _categoryIcon(expense.category),
-                    onTap: () => context.push('/expenses/${expense.id}'),
+                    onTap: () => context.push(
+                      AppRoutes.expenseDetails.replaceFirst(
+                        ':id',
+                        Uri.encodeComponent(expense.id),
+                      ),
+                    ),
                     onDelete: () => _deleteExpense(expense),
                   ),
                 );
@@ -468,6 +526,24 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
       ],
+    );
+  }
+
+  Widget _buildScrollableStateChild(BuildContext context, Widget child) {
+    final navClearance =
+        FloatingNavBar.reservedHeight + MediaQuery.paddingOf(context).bottom;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: navClearance),
+              child: Center(child: child),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -804,25 +880,35 @@ class _ParsedQuickAdd {
   final ExpenseCategory category;
 }
 
-_ParsedQuickAdd? _parseQuickAdd(String raw) {
+({_ParsedQuickAdd? parsed, bool needsReview}) _parseQuickAdd(String raw) {
   final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
+  if (trimmed.isEmpty) return (parsed: null, needsReview: false);
 
   final result = parseQuickAdd(trimmed);
-  if (result == null || result.needsReview) return null;
+  if (result == null) return (parsed: null, needsReview: false);
+  if (result.needsReview) return (parsed: null, needsReview: true);
 
   final title = result.title.trim();
-  if (ExpenseValidator.title(title) != null) return null;
+  if (ExpenseValidator.title(title) != null) {
+    return (parsed: null, needsReview: false);
+  }
 
   final normalizedAmountText = result.amount.toStringAsFixed(2);
-  if (ExpenseValidator.amount(normalizedAmountText) != null) return null;
+  if (ExpenseValidator.amount(normalizedAmountText) != null) {
+    return (parsed: null, needsReview: false);
+  }
   final parsedAmount = ExpenseValidator.parseAmount(normalizedAmountText);
-  if (parsedAmount == null || parsedAmount <= 0) return null;
+  if (parsedAmount == null || parsedAmount <= 0) {
+    return (parsed: null, needsReview: false);
+  }
 
-  return _ParsedQuickAdd(
-    title: title,
-    amount: parsedAmount,
-    category: result.category ?? ExpenseCategory.other,
+  return (
+    parsed: _ParsedQuickAdd(
+      title: title,
+      amount: parsedAmount,
+      category: result.category ?? ExpenseCategory.other,
+    ),
+    needsReview: false,
   );
 }
 
@@ -865,9 +951,9 @@ Object? _firstError(
   AsyncValue<dynamic> b,
   AsyncValue<dynamic> c,
 ) {
-  if (a.hasError) return a.error;
-  if (b.hasError) return b.error;
-  if (c.hasError) return c.error;
+  if (!a.isLoading && a.hasError) return a.error;
+  if (!b.isLoading && b.hasError) return b.error;
+  if (!c.isLoading && c.hasError) return c.error;
   return null;
 }
 

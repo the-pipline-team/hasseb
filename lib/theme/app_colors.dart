@@ -25,6 +25,9 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.chartShades,
   });
 
+  /// Brand ink tone kept constant across themes. Interactive dark-mode
+  /// button and chip fills should use `Theme.of(context).colorScheme.primary` /
+  /// `onPrimary` rather than `context.colors.primary`.
   final Color primary;
   final Color onPrimary;
   final Color success;

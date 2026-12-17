@@ -45,6 +45,7 @@ class _FakeExpensesNotifier extends ExpensesNotifier {
 
   List<Expense> _items;
   final Object? errorToThrow;
+  Completer<void>? deleteGate;
   final List<Expense> added = <Expense>[];
   final List<String> deletedIds = <String>[];
   final List<Expense> undone = <Expense>[];
@@ -65,6 +66,8 @@ class _FakeExpensesNotifier extends ExpensesNotifier {
   @override
   Future<Expense> delete(String id) async {
     deletedIds.add(id);
+    final gate = deleteGate;
+    if (gate != null) await gate.future;
     final removed = _items.firstWhere((e) => e.id == id);
     _items = <Expense>[
       for (final e in _items)
@@ -81,6 +84,22 @@ class _FakeExpensesNotifier extends ExpensesNotifier {
     _items = <Expense>[..._items, deleted];
     state = AsyncData<List<Expense>>(List<Expense>.unmodifiable(_items));
     return true;
+  }
+}
+
+class _RetryableExpensesNotifier extends ExpensesNotifier {
+  int buildCalls = 0;
+  Completer<List<Expense>>? nextLoad;
+
+  @override
+  Future<List<Expense>> build() {
+    buildCalls++;
+    if (buildCalls == 1) {
+      return Future<List<Expense>>.error(
+        const AppException(AppErrorCode.storageRead, 'Read failed'),
+      );
+    }
+    return (nextLoad ??= Completer<List<Expense>>()).future;
   }
 }
 
@@ -597,6 +616,206 @@ void main() {
         expect(find.byType(DailyLimitCard), findsOneWidget);
         expect(find.byType(QuickAddField), findsOneWidget);
       }
+    },
+  );
+
+  testWidgets('ErrorView Retry transitions to LoadingView while reloading', (
+    tester,
+  ) async {
+    final retryNotifier = _RetryableExpensesNotifier();
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        settingsNotifier: _FakeSettingsNotifier(
+          AppSettings(monthlyBudget: 2500, allowanceDay: 20, isOnboarded: true),
+        ),
+        expensesNotifier: retryNotifier,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ErrorView), findsOneWidget);
+    expect(retryNotifier.buildCalls, 1);
+
+    final reloadCompleter = Completer<List<Expense>>();
+    retryNotifier.nextLoad = reloadCompleter;
+
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+
+    expect(find.byType(LoadingView), findsOneWidget);
+    expect(find.byType(ErrorView), findsNothing);
+
+    reloadCompleter.complete(const <Expense>[]);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DailyLimitCard), findsOneWidget);
+    expect(find.byType(LoadingView), findsNothing);
+  });
+
+  testWidgets('rapid double-tap delete only invokes delete once', (
+    tester,
+  ) async {
+    final expense = Expense.egp(
+      id: 'exp-double',
+      title: 'Koshary',
+      amount: 45,
+      category: ExpenseCategory.food,
+      wallet: Wallet.cash,
+      date: DateTime(2026, 12, 17, 10, 0),
+      savedAt: DateTime(2026, 12, 17, 10, 0),
+    );
+    final deleteGate = Completer<void>();
+    final expensesNotifier = _FakeExpensesNotifier(<Expense>[expense])
+      ..deleteGate = deleteGate;
+
+    await tester.pumpWidget(
+      _buildTestApp(
+        settingsNotifier: _FakeSettingsNotifier(
+          AppSettings(monthlyBudget: 3000, allowanceDay: 20, isOnboarded: true),
+        ),
+        expensesNotifier: expensesNotifier,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+    await tester.pumpAndSettle();
+
+    final deleteButton = find.byTooltip('Delete');
+    await tester.tap(deleteButton);
+    await tester.pump();
+    await tester.tap(deleteButton);
+    await tester.pump();
+
+    expect(expensesNotifier.deletedIds, <String>['exp-double']);
+
+    deleteGate.complete();
+    await tester.pumpAndSettle();
+
+    expect(expensesNotifier.deletedIds, <String>['exp-double']);
+    expect(find.text('Deleted "Koshary"'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Undo on delete SnackBar restores expense after HomePage is unmounted',
+    (tester) async {
+      final expense = Expense.egp(
+        id: 'exp-cross-tab',
+        title: 'Mint Tea',
+        amount: 25,
+        category: ExpenseCategory.food,
+        wallet: Wallet.cash,
+        date: DateTime(2026, 12, 17, 11, 0),
+        savedAt: DateTime(2026, 12, 17, 11, 0),
+      );
+      final expensesNotifier = _FakeExpensesNotifier(<Expense>[expense]);
+      final router = GoRouter(
+        initialLocation: AppRoutes.home,
+        routes: <RouteBase>[
+          GoRoute(
+            path: AppRoutes.home,
+            builder: (context, state) => const HomePage(),
+          ),
+          GoRoute(
+            path: AppRoutes.history,
+            builder: (context, state) =>
+                const Scaffold(body: Center(child: Text('HistoryScreen'))),
+          ),
+          GoRoute(
+            path: AppRoutes.settings,
+            builder: (context, state) =>
+                const Scaffold(body: Center(child: Text('SettingsScreen'))),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          router: router,
+          settingsNotifier: _FakeSettingsNotifier(
+            AppSettings(
+              monthlyBudget: 3000,
+              allowanceDay: 20,
+              isOnboarded: true,
+            ),
+          ),
+          expensesNotifier: expensesNotifier,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      expect(expensesNotifier.deletedIds, <String>['exp-cross-tab']);
+      expect(find.text('Undo'), findsOneWidget);
+
+      // Navigate away so HomePage is unmounted while SnackBar remains active.
+      router.go(AppRoutes.history);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomePage), findsNothing);
+      expect(find.text('HistoryScreen'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(expensesNotifier.undone.length, 1);
+      expect(expensesNotifier.undone.single.id, 'exp-cross-tab');
+    },
+  );
+
+  testWidgets(
+    'renders Tight budget caution state and clearer needsReview quick-add SnackBar',
+    (tester) async {
+      // Budget 3000, 3 days left -> dailyTarget 1000. Spent today 850 -> available 150 (15% <= 25%).
+      final tightExpense = Expense.egp(
+        id: 'tight-1',
+        title: 'Textbooks',
+        amount: 850,
+        category: ExpenseCategory.studyMaterials,
+        wallet: Wallet.card,
+        date: DateTime(2026, 12, 17, 10, 0),
+        savedAt: DateTime(2026, 12, 17, 10, 0),
+      );
+      final expensesNotifier = _FakeExpensesNotifier(<Expense>[tightExpense]);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          settingsNotifier: _FakeSettingsNotifier(
+            AppSettings(
+              monthlyBudget: 3000,
+              allowanceDay: 20,
+              isOnboarded: true,
+            ),
+          ),
+          expensesNotifier: expensesNotifier,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tight budget'), findsOneWidget);
+      final card = tester.widget<DailyLimitCard>(find.byType(DailyLimitCard));
+      expect(card.tone, DailyLimitTone.caution);
+
+      // Foreign currency quick-add triggers needsReview guidance SnackBar.
+      await tester.enterText(find.byType(TextField), 'Coffee 10 USD');
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await tester.pumpAndSettle();
+
+      expect(expensesNotifier.added, isEmpty);
+      expect(
+        find.text('Use "Add expense" for foreign currency or special formats.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        'Coffee 10 USD',
+      );
     },
   );
 }

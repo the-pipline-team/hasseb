@@ -224,9 +224,8 @@ class _MetricColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final textAlign = alignment == CrossAxisAlignment.end
-        ? TextAlign.end
-        : TextAlign.start;
+    final isEnd = alignment == CrossAxisAlignment.end;
+    final textAlign = isEnd ? TextAlign.end : TextAlign.start;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -240,13 +239,17 @@ class _MetricColumn extends StatelessWidget {
           style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
         ),
         const SizedBox(height: AppSpacing.xs),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: textAlign,
-          style: AppTypography.tabular(AppTypography.titleMd)
-              .copyWith(color: colors.onSurface),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: isEnd ? Alignment.centerRight : Alignment.centerLeft,
+          child: Text(
+            value,
+            maxLines: 1,
+            softWrap: false,
+            textAlign: textAlign,
+            style: AppTypography.tabular(AppTypography.titleMd)
+                .copyWith(color: colors.onSurface),
+          ),
         ),
       ],
     );
