@@ -11,6 +11,7 @@ import 'pages/settings/settings_page.dart';
 import 'providers/initial_load_provider.dart';
 import 'providers/settings_provider.dart';
 import 'widgets/floating_nav_bar.dart';
+import 'widgets/state_widgets.dart';
 
 /// Paths for every route in the app.
 abstract final class AppRoutes {
@@ -47,6 +48,15 @@ final goRouterProvider = Provider<GoRouter>((ref) {
     initialLocation: AppRoutes.home,
     refreshListenable: refreshBridge,
     redirect: (context, state) => _guardRedirect(ref, state),
+    errorBuilder: (context, state) => Scaffold(
+      body: EmptyView(
+        icon: Icons.explore_off_outlined,
+        title: 'Page not found',
+        subtitle: 'The page you requested does not exist.',
+        actionLabel: 'Go Home',
+        onAction: () => context.go(AppRoutes.home),
+      ),
+    ),
     routes: <RouteBase>[
       GoRoute(
         path: AppRoutes.onboarding,
@@ -76,13 +86,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.editExpense,
+        redirect: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          if (id.isEmpty || id == 'add') return AppRoutes.addExpense;
+          return null;
+        },
         builder: (context, state) =>
-            AddEditExpensePage(expenseId: state.pathParameters['id']),
+            AddEditExpensePage(expenseId: state.pathParameters['id'] ?? ''),
       ),
       GoRoute(
         path: AppRoutes.expenseDetails,
         builder: (context, state) =>
-            ExpenseDetailsPage(expenseId: state.pathParameters['id']!),
+            ExpenseDetailsPage(expenseId: state.pathParameters['id'] ?? ''),
       ),
     ],
   );

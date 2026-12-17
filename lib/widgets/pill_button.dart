@@ -27,26 +27,33 @@ class PillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final colorScheme = Theme.of(context).colorScheme;
     final enabled = onPressed != null;
-    final config = _StyleConfig.forStyle(style, colors);
-    final button = InkWell(
-      onTap: enabled ? onPressed : null,
-      borderRadius: BorderRadius.circular(AppRadius.pill),
-      child: Container(
+    final config = _StyleConfig.forStyle(style, colors, colorScheme);
+    final borderRadius = BorderRadius.circular(AppRadius.pill);
+    final button = Material(
+      type: MaterialType.transparency,
+      child: Ink(
         height: 48,
         decoration: BoxDecoration(
           color: config.background,
-          borderRadius: BorderRadius.circular(AppRadius.pill),
+          borderRadius: borderRadius,
           border: config.border,
         ),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-        child: _Content(
-          label: label,
-          icon: icon,
-          meta: meta,
-          labelColor: config.labelColor,
-          metaColor: config.metaColor,
+        child: InkWell(
+          onTap: enabled ? onPressed : null,
+          borderRadius: borderRadius,
+          child: Container(
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: _Content(
+              label: label,
+              icon: icon,
+              meta: meta,
+              labelColor: config.labelColor,
+              metaColor: config.metaColor,
+            ),
+          ),
         ),
       ),
     );
@@ -67,13 +74,17 @@ class _StyleConfig {
   final Color labelColor;
   final Color metaColor;
 
-  static _StyleConfig forStyle(PillButtonStyle style, AppColors colors) {
+  static _StyleConfig forStyle(
+    PillButtonStyle style,
+    AppColors colors,
+    ColorScheme colorScheme,
+  ) {
     switch (style) {
       case PillButtonStyle.primary:
         return _StyleConfig(
-          background: colors.primary,
-          labelColor: colors.onPrimary,
-          metaColor: colors.onPrimary.withValues(alpha: 0.7),
+          background: colorScheme.primary,
+          labelColor: colorScheme.onPrimary,
+          metaColor: colorScheme.onPrimary.withValues(alpha: 0.7),
         );
       case PillButtonStyle.glass:
         return _StyleConfig(
@@ -116,7 +127,7 @@ class _Content extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (icon != null) ...[
-            _IconCircle(child: icon!),
+            _IconCircle(color: labelColor, child: icon!),
             const SizedBox(width: AppSpacing.sm),
           ],
           Flexible(
@@ -135,7 +146,7 @@ class _Content extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null) ...[
-          _IconCircle(child: icon!),
+          _IconCircle(color: labelColor, child: icon!),
           const SizedBox(width: AppSpacing.sm),
         ],
         Expanded(
@@ -165,12 +176,16 @@ class _Content extends StatelessWidget {
 }
 
 class _IconCircle extends StatelessWidget {
-  const _IconCircle({required this.child});
+  const _IconCircle({required this.color, required this.child});
 
+  final Color color;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(width: 20, height: 20, child: child);
+    return IconTheme.merge(
+      data: IconThemeData(color: color),
+      child: SizedBox(width: 20, height: 20, child: child),
+    );
   }
 }
