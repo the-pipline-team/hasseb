@@ -1,0 +1,305 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hasseb/theme/theme.dart';
+import 'package:hasseb/widgets/allowance_countdown.dart';
+import 'package:hasseb/widgets/atmospheric_background.dart';
+import 'package:hasseb/widgets/daily_limit_card.dart';
+import 'package:hasseb/widgets/pill_button.dart';
+import 'package:hasseb/widgets/quick_add_field.dart';
+import 'package:material_ui/material_ui.dart';
+
+Widget _wrap(Widget child, {ThemeData? theme, double? width}) {
+  final content = width == null ? child : SizedBox(width: width, child: child);
+  return MaterialApp(
+    theme: theme ?? AppTheme.light,
+    home: AtmosphericBackground(
+      child: Scaffold(
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: content,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+void main() {
+  group('DailyLimitCard', () {
+    testWidgets('renders all 3 tones, fires onAddExpense, and shows footer', (
+      tester,
+    ) async {
+      var addTaps = 0;
+
+      for (final (tone, label, amount)
+          in const <(DailyLimitTone, String, String)>[
+            (DailyLimitTone.onTrack, 'On track', 'EGP 85.00'),
+            (DailyLimitTone.caution, 'Tight budget', 'EGP 18.00'),
+            (DailyLimitTone.overBudget, 'Over budget', '-EGP 25.00'),
+          ]) {
+        await tester.pumpWidget(
+          _wrap(
+            DailyLimitCard(
+              availableText: amount,
+              statusLabel: label,
+              tone: tone,
+              dailyTargetText: 'EGP 100.00',
+              spentTodayText: 'EGP 15.00',
+              onAddExpense: () => addTaps++,
+              remainingCycleText: 'EGP 1,550 / 2,500 · 12 days left',
+              cycleProgress: 0.38,
+              footer: const AllowanceCountdown(
+                daysLeft: 12,
+                nextAllowanceDateText: 'Dec 20',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Available to spend now'), findsOneWidget);
+        expect(find.text(amount), findsOneWidget);
+        expect(find.text(label), findsOneWidget);
+        expect(find.text('Daily target'), findsOneWidget);
+        expect(find.text('EGP 100.00'), findsOneWidget);
+        expect(find.text('Spent today'), findsOneWidget);
+        expect(find.text('EGP 15.00'), findsOneWidget);
+        expect(find.text('Remaining cycle budget'), findsOneWidget);
+        expect(find.text('EGP 1,550 / 2,500 · 12 days left'), findsOneWidget);
+        expect(find.text('Next allowance in 12 days'), findsOneWidget);
+        expect(find.text('Dec 20'), findsOneWidget);
+
+        final heroText = tester.widget<Text>(find.text(amount));
+        if (tone == DailyLimitTone.overBudget) {
+          expect(heroText.style?.color, AppColors.light.coralText);
+        } else {
+          expect(heroText.style?.color, AppColors.light.onSurface);
+        }
+      }
+
+      await tester.tap(find.byType(PillButton));
+      await tester.pump();
+      expect(addTaps, 1);
+    });
+
+    testWidgets(
+      'renders with zero overflow at 320px width in light and dark themes',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        for (final theme in <ThemeData>[AppTheme.light, AppTheme.dark]) {
+          await tester.pumpWidget(
+            _wrap(
+              DailyLimitCard(
+                availableText: '-EGP 12,345.67',
+                statusLabel: 'Over budget',
+                tone: DailyLimitTone.overBudget,
+                dailyTargetText: 'EGP 1,250.00',
+                spentTodayText: 'EGP 13,595.67',
+                onAddExpense: () {},
+                remainingCycleText: '-EGP 9,850 / 25,000 · 28 days left',
+                cycleProgress: 1.5,
+                footer: const AllowanceCountdown(
+                  daysLeft: 28,
+                  nextAllowanceDateText: 'Jan 15',
+                ),
+              ),
+              theme: theme,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          expect(find.text('-EGP 12,345.67'), findsOneWidget);
+        }
+      },
+    );
+
+    testWidgets(
+      'renders full Remaining cycle budget without single-line clipping at 320px',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          _wrap(
+            DailyLimitCard(
+              availableText: '-EGP 95,253.00',
+              statusLabel: 'Over budget',
+              tone: DailyLimitTone.overBudget,
+              dailyTargetText: 'EGP 2,500.00',
+              spentTodayText: 'EGP 97,753.00',
+              onAddExpense: () {},
+              remainingCycleText: '-EGP 95,253 / 5,000 · 2 days left',
+              cycleProgress: 1.0,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final labelFinder = find.text('Remaining cycle budget');
+        expect(labelFinder, findsOneWidget);
+        final labelWidget = tester.widget<Text>(labelFinder);
+        expect(labelWidget.maxLines, 2);
+        expect(labelWidget.softWrap, isTrue);
+        expect(labelWidget.overflow, isNot(TextOverflow.ellipsis));
+      },
+    );
+  });
+
+  group('PillButton', () {
+    testWidgets(
+      'renders meta right-aligned on a single row at 320px in light and dark modes',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        for (final theme in <ThemeData>[AppTheme.light, AppTheme.dark]) {
+          await tester.pumpWidget(
+            _wrap(
+              PillButton(
+                label: 'Add expense',
+                icon: const Icon(Icons.add_rounded, size: 18),
+                meta: '30 sec',
+                style: PillButtonStyle.primary,
+                onPressed: () {},
+              ),
+              theme: theme,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          final labelRect = tester.getRect(find.text('Add expense'));
+          final metaRect = tester.getRect(find.text('30 sec'));
+          expect(metaRect.left, greaterThan(labelRect.left));
+          expect(
+            (metaRect.center.dy - labelRect.center.dy).abs(),
+            lessThan(4.0),
+          );
+        }
+      },
+    );
+  });
+
+  group('AllowanceCountdown', () {
+    testWidgets('uses singular for 1 day and plural for other day counts', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          const AllowanceCountdown(
+            daysLeft: 1,
+            nextAllowanceDateText: 'Dec 18',
+          ),
+        ),
+      );
+      expect(find.text('Next allowance in 1 day'), findsOneWidget);
+      expect(find.text('Dec 18'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrap(
+          const AllowanceCountdown(
+            daysLeft: 12,
+            nextAllowanceDateText: 'Dec 29',
+          ),
+        ),
+      );
+      expect(find.text('Next allowance in 12 days'), findsOneWidget);
+      expect(find.text('Dec 29'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrap(
+          const AllowanceCountdown(
+            daysLeft: 3,
+            nextAllowanceDateText: 'Jan 1',
+            customLabel: 'Allowance resets soon',
+          ),
+        ),
+      );
+      expect(find.text('Allowance resets soon'), findsOneWidget);
+      expect(find.text('Jan 1'), findsOneWidget);
+    });
+  });
+
+  group('QuickAddField', () {
+    testWidgets(
+      'submits text, clears on true, preserves on false, and prevents double submit',
+      (tester) async {
+        final submitted = <String>[];
+        var returnValue = true;
+        Completer<bool>? pending;
+
+        await tester.pumpWidget(
+          _wrap(
+            QuickAddField(
+              onSubmit: (raw) {
+                submitted.add(raw);
+                final currentPending = pending;
+                if (currentPending != null) return currentPending.future;
+                return Future<bool>.value(returnValue);
+              },
+            ),
+          ),
+        );
+
+        // Valid submit clears text.
+        await tester.enterText(find.byType(TextField), 'Koshary 45');
+        await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+        await tester.pumpAndSettle();
+        expect(submitted, <String>['Koshary 45']);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller?.text,
+          isEmpty,
+        );
+
+        // Invalid submit preserves text.
+        returnValue = false;
+        await tester.enterText(find.byType(TextField), 'just words');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+        expect(submitted, <String>['Koshary 45', 'just words']);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller?.text,
+          'just words',
+        );
+
+        // Pending submit shows progress indicator and blocks duplicate tap.
+        pending = Completer<bool>();
+        await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+        await tester.pump();
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(submitted.length, 3);
+
+        // Second tap while submitting is ignored.
+        await tester.tap(find.byTooltip('Quick add'));
+        await tester.pump();
+        expect(submitted.length, 3);
+
+        pending.complete(true);
+        await tester.pumpAndSettle();
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller?.text,
+          isEmpty,
+        );
+      },
+    );
+  });
+}

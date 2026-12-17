@@ -1,11 +1,882 @@
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Placeholder home page.
-class HomePage extends StatelessWidget {
+import '../../core/errors/app_exception.dart';
+import '../../core/formatters/egp_formatter.dart';
+import '../../core/utils/date_cycle_utils.dart';
+import '../../core/validators/expense_validator.dart';
+import '../../enums/category.dart';
+import '../../enums/wallet.dart';
+import '../../logic/daily_limit.dart';
+import '../../logic/quick_add_parser.dart';
+import '../../models/app_settings.dart';
+import '../../models/expense.dart';
+import '../../providers/daily_limit_providers.dart';
+import '../../providers/expenses_provider.dart';
+import '../../providers/initial_load_provider.dart';
+import '../../providers/settings_provider.dart';
+import '../../providers/today_provider.dart';
+import '../../router.dart';
+import '../../theme/theme.dart';
+import '../../widgets/allowance_countdown.dart';
+import '../../widgets/daily_limit_card.dart';
+import '../../widgets/expense_row.dart';
+import '../../widgets/floating_nav_bar.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/state_widgets.dart';
+import '../../widgets/quick_add_field.dart';
+
+final DateFormat _headerDateFormat = DateFormat('EEE, MMM d', 'en_US');
+final DateFormat _allowanceDateFormat = DateFormat('MMM d', 'en_US');
+final DateFormat _timeFormat = DateFormat('HH:mm', 'en_US');
+
+int _quickAddSequence = 0;
+
+/// Main Home screen showing today's dynamic daily limit, allowance countdown,
+/// today's expenses, and quick-add expense bar.
+class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: Text('HomePage')));
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage> {
+  bool _isDismissingWarnings = false;
+
+  Future<void> _dismissWarnings() async {
+    if (_isDismissingWarnings) return;
+    setState(() => _isDismissingWarnings = true);
+    try {
+      await ref.read(initialLoadProvider.notifier).acknowledgeWarnings();
+    } catch (error) {
+      if (!mounted) return;
+      _showSnackBar(_friendlyError(error, 'Could not dismiss warnings.'));
+    } finally {
+      if (mounted) {
+        setState(() => _isDismissingWarnings = false);
+      }
+    }
   }
+
+  Future<bool> _handleQuickAdd(String rawInput) async {
+    final parsed = _parseQuickAdd(rawInput);
+    if (parsed == null) {
+      _showSnackBar('Enter a title and amount, like "Koshary 45"');
+      return false;
+    }
+
+    final now = ref.read(clockProvider)();
+    final today = ref.read(todayProvider);
+    final purchaseDate = DateTime(
+      today.year,
+      today.month,
+      today.day,
+      now.hour,
+      now.minute,
+      now.second,
+      now.millisecond,
+      now.microsecond,
+    );
+
+    final expense = Expense.egp(
+      id: _nextExpenseId(now),
+      title: parsed.title,
+      amount: parsed.amount,
+      category: parsed.category,
+      wallet: Wallet.defaultWallet,
+      date: purchaseDate,
+      savedAt: now,
+    );
+
+    try {
+      await ref.read(expensesProvider.notifier).add(expense);
+      if (!mounted) return true;
+      _showSnackBar(
+        'Added "${expense.title}" (${EgpFormatter.egp(expense.amountInEgp)})',
+      );
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+      _showSnackBar(_friendlyError(error, 'Could not save expense.'));
+      return false;
+    }
+  }
+
+  Future<void> _deleteExpense(Expense expense) async {
+    try {
+      final deleted = await ref
+          .read(expensesProvider.notifier)
+          .delete(expense.id);
+      if (!mounted) return;
+      _showHomeSnackBar(
+        context,
+        message: 'Deleted "${deleted.title}"',
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => _undoDelete(deleted),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnackBar(_friendlyError(error, 'Could not delete expense.'));
+    }
+  }
+
+  Future<void> _undoDelete(Expense deleted) async {
+    try {
+      await ref.read(expensesProvider.notifier).undo(deleted);
+    } catch (error) {
+      if (!mounted) return;
+      _showSnackBar(_friendlyError(error, 'Could not restore expense.'));
+    }
+  }
+
+  void _retryLoad() {
+    ref.invalidate(expensesProvider);
+    ref.invalidate(settingsProvider);
+  }
+
+  void _showSnackBar(String message) {
+    _showHomeSnackBar(context, message: message);
+  }
+
+  void _showHomeSnackBar(
+    BuildContext context, {
+    required String message,
+    Duration duration = const Duration(seconds: 4),
+    SnackBarAction? action,
+  }) {
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final margin = keyboardOpen
+        ? const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            0,
+            AppSpacing.md,
+            AppSpacing.md,
+          )
+        : const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            0,
+            AppSpacing.md,
+            FloatingNavBar.reservedHeight + 68,
+          );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: margin,
+          duration: duration,
+          content: Text(message),
+          action: action,
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final today = ref.watch(todayProvider);
+    final startupAsync = ref.watch(initialLoadProvider);
+    final dailyLimitAsync = ref.watch(dailyLimitProvider);
+    final todayExpensesAsync = ref.watch(todayExpensesProvider);
+    final settingsAsync = ref.watch(settingsProvider);
+    final daysLeftAsync = ref.watch(daysLeftProvider);
+
+    final warnings = startupAsync.value?.warnings ?? const <AppException>[];
+    final error = _firstError(
+      dailyLimitAsync,
+      settingsAsync,
+      todayExpensesAsync,
+    );
+    final hasData =
+        error == null &&
+        dailyLimitAsync.hasValue &&
+        settingsAsync.hasValue &&
+        todayExpensesAsync.hasValue;
+
+    final double? usageRatio;
+    final bool isOverBudget;
+    if (hasData) {
+      final limit = dailyLimitAsync.requireValue;
+      final budget = settingsAsync.requireValue.monthlyBudget;
+      usageRatio = budget > 0 ? limit.cycleSpent / budget : 0.0;
+      isOverBudget = limit.isOverBudget || usageRatio > 1.0;
+    } else {
+      usageRatio = null;
+      isOverBudget = false;
+    }
+
+    final colors = context.colors;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final horizontalPadding = screenWidth < 360
+        ? AppSpacing.md
+        : AppSpacing.pageMargin;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bottomClearance = keyboardOpen
+        ? AppSpacing.sm
+        : FloatingNavBar.reservedHeight + MediaQuery.paddingOf(context).bottom;
+    final bottomScrimHeight = bottomClearance + 76;
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        bottom: false,
+        child: Stack(
+          children: <Widget>[
+            _buildBody(
+              context: context,
+              today: today,
+              warnings: warnings,
+              error: error,
+              hasData: hasData,
+              usageRatio: usageRatio,
+              isOverBudget: isOverBudget,
+              dailyLimit: hasData ? dailyLimitAsync.requireValue : null,
+              settings: hasData ? settingsAsync.requireValue : null,
+              todayExpenses: hasData ? todayExpensesAsync.requireValue : null,
+              daysLeft: hasData
+                  ? (daysLeftAsync.value ??
+                        dailyLimitAsync.requireValue.daysLeft)
+                  : null,
+              horizontalPadding: horizontalPadding,
+              scrollBottomPadding: bottomScrimHeight,
+            ),
+            if (hasData) ...<Widget>[
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: bottomScrimHeight,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const <double>[0.0, 0.45, 1.0],
+                        colors: <Color>[
+                          colors.background.withValues(alpha: 0.0),
+                          colors.background.withValues(alpha: 0.88),
+                          colors.background,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: horizontalPadding,
+                right: horizontalPadding,
+                bottom: bottomClearance,
+                child: QuickAddField(onSubmit: _handleQuickAdd),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody({
+    required BuildContext context,
+    required DateTime today,
+    required List<AppException> warnings,
+    required Object? error,
+    required bool hasData,
+    required double? usageRatio,
+    required bool isOverBudget,
+    required DailyLimit? dailyLimit,
+    required AppSettings? settings,
+    required List<Expense>? todayExpenses,
+    required int? daysLeft,
+    required double horizontalPadding,
+    required double scrollBottomPadding,
+  }) {
+    if (error != null) {
+      return Column(
+        children: <Widget>[
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              AppSpacing.md,
+              horizontalPadding,
+              AppSpacing.sm,
+            ),
+            child: _HomeHeader(
+              dateText: _headerDateFormat.format(today),
+              usageRatio: null,
+              isOverBudget: false,
+              onOpenSettings: () => context.go(AppRoutes.settings),
+            ),
+          ),
+          Expanded(
+            child: ErrorView(
+              message: _friendlyError(error, 'Could not load your budget.'),
+              onRetry: _retryLoad,
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (!hasData ||
+        dailyLimit == null ||
+        settings == null ||
+        todayExpenses == null ||
+        daysLeft == null) {
+      return Column(
+        children: <Widget>[
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              AppSpacing.md,
+              horizontalPadding,
+              AppSpacing.sm,
+            ),
+            child: _HomeHeader(
+              dateText: _headerDateFormat.format(today),
+              usageRatio: null,
+              isOverBudget: false,
+              onOpenSettings: () => context.go(AppRoutes.settings),
+            ),
+          ),
+          const Expanded(
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(AppSpacing.xl),
+                child: LoadingView(message: 'Calculating your daily target...'),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final (tone, statusLabel) = _resolveLimitStatus(dailyLimit, settings);
+    final budgetCompact = EgpFormatter.compact(settings.monthlyBudget)
+        .replaceFirst(EgpFormatter.egpPrefix, '');
+    final remainingCompact = EgpFormatter.compact(dailyLimit.remainingInCycle);
+    final daysWord = daysLeft == 1 ? 'day' : 'days';
+    final remainingCycleText =
+        '$remainingCompact / $budgetCompact · $daysLeft $daysWord left';
+    final cycleProgress = settings.monthlyBudget > 0
+        ? (dailyLimit.cycleSpent / settings.monthlyBudget).clamp(0.0, 1.0)
+        : 0.0;
+    final nextDate = nextAllowanceDate(today, settings.allowanceDay);
+
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            AppSpacing.md,
+            horizontalPadding,
+            0,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _HomeHeader(
+                  dateText: _headerDateFormat.format(today),
+                  usageRatio: usageRatio,
+                  isOverBudget: isOverBudget,
+                  onOpenSettings: () => context.go(AppRoutes.settings),
+                ),
+                if (warnings.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: AppSpacing.md),
+                  _StartupWarningsBanner(
+                    warnings: warnings,
+                    isDismissing: _isDismissingWarnings,
+                    onDismiss: _dismissWarnings,
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.lg),
+                DailyLimitCard(
+                  availableText: EgpFormatter.egp(dailyLimit.availableNow),
+                  statusLabel: statusLabel,
+                  tone: tone,
+                  dailyTargetText: EgpFormatter.egp(dailyLimit.dailyTarget),
+                  spentTodayText: EgpFormatter.egp(dailyLimit.spentToday),
+                  onAddExpense: () => context.push(AppRoutes.addExpense),
+                  remainingCycleText: remainingCycleText,
+                  cycleProgress: cycleProgress,
+                  footer: AllowanceCountdown(
+                    daysLeft: daysLeft,
+                    nextAllowanceDateText: _allowanceDateFormat.format(
+                      nextDate,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                _SectionHeader(onViewAll: () => context.go(AppRoutes.history)),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+            ),
+          ),
+        ),
+        if (todayExpenses.isEmpty)
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            sliver: SliverToBoxAdapter(
+              child: EmptyView(
+                icon: Icons.receipt_long_outlined,
+                title: 'No expenses today',
+                subtitle: 'Log your first expense to keep your daily target accurate.',
+                actionLabel: 'Add expense',
+                onAction: () => context.push(AppRoutes.addExpense),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            sliver: SliverList.builder(
+              itemCount: todayExpenses.length,
+              itemBuilder: (context, index) {
+                final expense = todayExpenses[index];
+                return Padding(
+                  padding: EdgeInsets.only(
+                    bottom: index < todayExpenses.length - 1
+                        ? AppSpacing.sm
+                        : 0,
+                  ),
+                  child: ExpenseRow(
+                    title: expense.title,
+                    subtitle: _expenseSubtitle(expense),
+                    amountText: EgpFormatter.egp(expense.amountInEgp),
+                    secondaryAmountText: expense.isEgp
+                        ? null
+                        : EgpFormatter.money(
+                            expense.amount,
+                            expense.currencyCode,
+                          ),
+                    icon: _categoryIcon(expense.category),
+                    onTap: () => context.push('/expenses/${expense.id}'),
+                    onDelete: () => _deleteExpense(expense),
+                  ),
+                );
+              },
+            ),
+          ),
+        SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
+      ],
+    );
+  }
+}
+
+class _HomeHeader extends StatelessWidget {
+  const _HomeHeader({
+    required this.dateText,
+    required this.usageRatio,
+    required this.isOverBudget,
+    required this.onOpenSettings,
+  });
+
+  final String dateText;
+  final double? usageRatio;
+  final bool isOverBudget;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Today',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodySm.copyWith(
+                  color: colors.onSurfaceMuted,
+                ),
+              ),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  dateText,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppTypography.headlineLg.copyWith(
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (usageRatio != null) ...<Widget>[
+          const SizedBox(width: AppSpacing.sm),
+          _CycleUsagePill(usageRatio: usageRatio!, isOverBudget: isOverBudget),
+        ],
+        const SizedBox(width: AppSpacing.sm),
+        _SettingsButton(onTap: onOpenSettings),
+      ],
+    );
+  }
+}
+
+class _CycleUsagePill extends StatelessWidget {
+  const _CycleUsagePill({required this.usageRatio, required this.isOverBudget});
+
+  final double usageRatio;
+  final bool isOverBudget;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final colorScheme = Theme.of(context).colorScheme;
+    final safeRatio = usageRatio.isFinite && usageRatio > 0 ? usageRatio : 0.0;
+    final ringTarget = safeRatio.clamp(0.0, 1.0);
+    final percentUsed = safeRatio * 100;
+    final percentText = percentUsed > 999 ? '999%+' : '${percentUsed.round()}%';
+    final ringColor = isOverBudget ? colors.danger : colorScheme.primary;
+    final percentColor = isOverBudget ? colors.coralText : colors.onSurface;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: colors.glass,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: colors.glassBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: ringTarget),
+            duration: AppTheme.ringDraw,
+            curve: AppTheme.easeOut,
+            builder: (context, value, _) {
+              return SizedBox(
+                width: 18,
+                height: 18,
+                child: CustomPaint(
+                  painter: _UsageRingPainter(
+                    progress: value,
+                    trackColor: colors.track,
+                    progressColor: ringColor,
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 6),
+          Text(
+            percentText,
+            maxLines: 1,
+            softWrap: false,
+            style: AppTypography.tabular(AppTypography.labelLg)
+                .copyWith(color: percentColor),
+          ),
+          const SizedBox(width: 3),
+          Text(
+            'used',
+            maxLines: 1,
+            softWrap: false,
+            style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UsageRingPainter extends CustomPainter {
+  const _UsageRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.progressColor,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color progressColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = 2.6;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
+
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    if (progress <= 0) return;
+    final arcPaint = Paint()
+      ..color = progressColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+
+    final sweep = 2 * math.pi * progress.clamp(0.0, 1.0);
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      sweep,
+      false,
+      arcPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_UsageRingPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.progressColor != progressColor;
+}
+
+class _SettingsButton extends StatelessWidget {
+  const _SettingsButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Tooltip(
+      message: 'Settings',
+      child: Semantics(
+        button: true,
+        label: 'Settings',
+        child: Material(
+          type: MaterialType.transparency,
+          child: Ink(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: colors.glass,
+              shape: BoxShape.circle,
+              border: Border.all(color: colors.glassBorder),
+            ),
+            child: InkWell(
+              onTap: onTap,
+              customBorder: const CircleBorder(),
+              child: Icon(Icons.tune_rounded, size: 20, color: colors.onGlass),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StartupWarningsBanner extends StatelessWidget {
+  const _StartupWarningsBanner({
+    required this.warnings,
+    required this.isDismissing,
+    required this.onDismiss,
+  });
+
+  final List<AppException> warnings;
+  final bool isDismissing;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final uniqueMessages = <String>{
+      for (final warning in warnings) warning.userMessage,
+    }.toList(growable: false);
+
+    return GlassCard(
+      elevated: false,
+      radius: AppRadius.md,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: 12,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              Icons.warning_amber_rounded,
+              size: 20,
+              color: colors.coralText,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (var i = 0; i < uniqueMessages.length; i++) ...<Widget>[
+                  Text(
+                    uniqueMessages[i],
+                    style: AppTypography.bodySm.copyWith(
+                      color: colors.onSurface,
+                    ),
+                  ),
+                  if (i < uniqueMessages.length - 1)
+                    const SizedBox(height: AppSpacing.xs),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          TextButton(
+            onPressed: isDismissing ? null : onDismiss,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              minimumSize: const Size(48, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              'Dismiss',
+              style: AppTypography.labelLg.copyWith(color: colors.coralText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.onViewAll});
+
+  final VoidCallback onViewAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            "Today's expenses",
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.titleMd.copyWith(color: colors.onSurface),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        TextButton(
+          onPressed: onViewAll,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            minimumSize: const Size(48, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(
+            'View all',
+            style: AppTypography.labelLg.copyWith(color: colors.onSurfaceMuted),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ParsedQuickAdd {
+  const _ParsedQuickAdd({
+    required this.title,
+    required this.amount,
+    required this.category,
+  });
+
+  final String title;
+  final double amount;
+  final ExpenseCategory category;
+}
+
+_ParsedQuickAdd? _parseQuickAdd(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+
+  final result = parseQuickAdd(trimmed);
+  if (result == null || result.needsReview) return null;
+
+  final title = result.title.trim();
+  if (ExpenseValidator.title(title) != null) return null;
+
+  final normalizedAmountText = result.amount.toStringAsFixed(2);
+  if (ExpenseValidator.amount(normalizedAmountText) != null) return null;
+  final parsedAmount = ExpenseValidator.parseAmount(normalizedAmountText);
+  if (parsedAmount == null || parsedAmount <= 0) return null;
+
+  return _ParsedQuickAdd(
+    title: title,
+    amount: parsedAmount,
+    category: result.category ?? ExpenseCategory.other,
+  );
+}
+
+(DailyLimitTone, String) _resolveLimitStatus(
+  DailyLimit limit,
+  AppSettings settings,
+) {
+  if (limit.isOverBudget || limit.availableNow < 0) {
+    return (DailyLimitTone.overBudget, 'Over budget');
+  }
+  final tightDaily =
+      limit.dailyTarget == 0 || limit.availableNow <= limit.dailyTarget * 0.25;
+  final tightCycle =
+      settings.monthlyBudget > 0 &&
+      limit.remainingInCycle <= settings.monthlyBudget * 0.15;
+  if (tightDaily || tightCycle) {
+    return (DailyLimitTone.caution, 'Tight budget');
+  }
+  return (DailyLimitTone.onTrack, 'On track');
+}
+
+String _expenseSubtitle(Expense expense) {
+  final timeText = _timeFormat.format(expense.date.toLocal());
+  return '${expense.category.label} · $timeText';
+}
+
+IconData _categoryIcon(ExpenseCategory category) => switch (category) {
+  ExpenseCategory.food => Icons.restaurant_outlined,
+  ExpenseCategory.transport => Icons.directions_bus_outlined,
+  ExpenseCategory.phoneInternet => Icons.wifi_outlined,
+  ExpenseCategory.studyMaterials => Icons.menu_book_outlined,
+  ExpenseCategory.outings => Icons.local_activity_outlined,
+  ExpenseCategory.bills => Icons.receipt_outlined,
+  ExpenseCategory.health => Icons.medical_services_outlined,
+  ExpenseCategory.other => Icons.category_outlined,
+};
+
+Object? _firstError(
+  AsyncValue<dynamic> a,
+  AsyncValue<dynamic> b,
+  AsyncValue<dynamic> c,
+) {
+  if (a.hasError) return a.error;
+  if (b.hasError) return b.error;
+  if (c.hasError) return c.error;
+  return null;
+}
+
+String _friendlyError(Object error, String fallback) {
+  if (error is AppException) return error.userMessage;
+  return fallback;
+}
+
+String _nextExpenseId(DateTime now) {
+  _quickAddSequence++;
+  return 'exp_${now.microsecondsSinceEpoch}_$_quickAddSequence';
 }
