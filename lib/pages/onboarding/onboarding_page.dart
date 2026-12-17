@@ -1,2 +1,11 @@
-// TODO(P4; Home and onboarding; implement budget and allowance-day onboarding form):
-// TODO(P4 dependencies: P1 settings provider, P3 theme, P3 route guard):
+import 'package:material_ui/material_ui.dart';
+
+/// Placeholder onboarding page.
+class OnboardingPage extends StatelessWidget {
+  const OnboardingPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(body: Center(child: Text('OnboardingPage')));
+  }
+}

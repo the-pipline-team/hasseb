@@ -1,2 +1,11 @@
-// TODO(P4; Home and onboarding; compose the Home dashboard with real provider state):
-// TODO(P4 dependencies: P2 daily-limit/parser providers, P1 expense provider, P3/P4 widgets):
+import 'package:material_ui/material_ui.dart';
+
+/// Placeholder home page.
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(body: Center(child: Text('HomePage')));
+  }
+}

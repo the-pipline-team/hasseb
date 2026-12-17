@@ -1,21 +1,27 @@
-// TODO(P3; Design system and navigation; implement the application root and onboarding redirect guard):
-// TODO(P3 dependencies: P1 startup/settings providers and P3 router):
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-class HassebApp extends StatelessWidget {
+import 'providers/theme_provider.dart';
+import 'router.dart';
+import 'theme/theme.dart';
+import 'widgets/atmospheric_background.dart';
+
+/// Application root with router, themes, and atmospheric background.
+class HassebApp extends ConsumerWidget {
   const HassebApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(goRouterProvider);
+    final themeMode = ref.watch(themeProvider);
+    return MaterialApp.router(
       title: 'Hasseb',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4A90A4)),
-        useMaterial3: true,
-      ),
-      home: const Scaffold(
-        body: Center(child: Text('Hasseb - repository scaffold')),
-      ),
+      routerConfig: router,
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: themeMode,
+      builder: (context, child) =>
+          AtmosphericBackground(child: child ?? const SizedBox.shrink()),
     );
   }
 }

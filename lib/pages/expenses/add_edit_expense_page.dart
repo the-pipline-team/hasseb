@@ -1,2 +1,13 @@
-// TODO(P5; Expenses and History; implement add/edit form with currency snapshots):
-// TODO(P5 dependencies: P1 Expense/provider, P1 Currency models, P3 theme, P5 validator):
+import 'package:material_ui/material_ui.dart';
+
+/// Placeholder add/edit expense page.
+class AddEditExpensePage extends StatelessWidget {
+  const AddEditExpensePage({super.key, this.expenseId});
+
+  final String? expenseId;
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(body: Center(child: Text('AddEditExpensePage')));
+  }
+}
