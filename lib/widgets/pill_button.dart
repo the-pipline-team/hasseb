@@ -110,6 +110,27 @@ class _Content extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (meta == null) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (icon != null) ...[
+            _IconCircle(child: icon!),
+            const SizedBox(width: AppSpacing.sm),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: AppTypography.labelLg.copyWith(color: labelColor),
+            ),
+          ),
+        ],
+      );
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -128,15 +149,13 @@ class _Content extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: AppTypography.labelLg.copyWith(color: labelColor),
               ),
-              if (meta != null) ...[
-                const SizedBox(height: AppSpacing.xs / 2),
-                Text(
-                  meta!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.labelSm.copyWith(color: metaColor),
-                ),
-              ],
+              const SizedBox(height: AppSpacing.xs / 2),
+              Text(
+                meta!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelSm.copyWith(color: metaColor),
+              ),
             ],
           ),
         ),

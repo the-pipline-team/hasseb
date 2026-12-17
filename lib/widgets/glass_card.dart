@@ -25,22 +25,31 @@ class GlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final card = Padding(padding: padding, child: child);
-    final glass = ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: AppGlass.backdropFilter(),
-        child: Container(
-          decoration: AppGlass.decoration(
-            colors: colors,
-            radius: radius,
-            elevated: false,
-          ),
-          child: card,
-        ),
-      ),
+    final borderRadius = BorderRadius.circular(radius);
+    final decoration = AppGlass.decoration(
+      colors: colors,
+      radius: radius,
+      elevated: false,
     );
-    final shadowed = DecoratedBox(
+    final content = Padding(padding: padding, child: child);
+    final surface = onTap == null
+        ? DecoratedBox(decoration: decoration, child: content)
+        : Material(
+            type: MaterialType.transparency,
+            child: Ink(
+              decoration: decoration,
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: borderRadius,
+                child: content,
+              ),
+            ),
+          );
+    final glass = ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(filter: AppGlass.backdropFilter(), child: surface),
+    );
+    return DecoratedBox(
       decoration: BoxDecoration(
         boxShadow: elevated
             ? <BoxShadow>[
@@ -54,14 +63,6 @@ class GlassCard extends StatelessWidget {
             : null,
       ),
       child: glass,
-    );
-    if (onTap == null) {
-      return shadowed;
-    }
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(radius),
-      child: shadowed,
     );
   }
 }
