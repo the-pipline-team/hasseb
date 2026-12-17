@@ -42,6 +42,8 @@ abstract final class AppGlass {
     colors: colors,
     radius: radius,
     elevated: false,
-    color: colors.glass.withValues(alpha: 0.55),
+    color: colors.glass.a > 0.55
+        ? colors.glass.withValues(alpha: 0.55)
+        : colors.glass,
   );
 }

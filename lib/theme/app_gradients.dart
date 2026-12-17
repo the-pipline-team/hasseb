@@ -14,7 +14,7 @@ abstract final class AppGradients {
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: AppColors.dark.skyGradient,
-    stops: const <double>[0, 0.55, 1],
+    stops: const <double>[0, 0.42, 1],
   );
 
   static LinearGradient forBrightness(Brightness brightness) =>
