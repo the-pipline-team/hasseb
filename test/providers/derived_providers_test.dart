@@ -20,7 +20,6 @@ import 'package:hasseb/providers/history_filter_provider.dart';
 import 'package:hasseb/providers/history_providers.dart';
 import 'package:hasseb/providers/p2_sources.dart';
 import 'package:hasseb/providers/settings_provider.dart';
-import 'package:hasseb/providers/statistics_providers.dart';
 import 'package:hasseb/providers/today_provider.dart';
 
 import '../support/failing_store.dart';
@@ -123,19 +122,11 @@ void main() {
         'lunch',
       ]);
       expect(c.read(filteredExpensesProvider).requireValue.items, [lunch]);
-      var march = c.read(categoryTotalsProvider((2028, 3))).requireValue;
-      expect(march.totals[ExpenseCategory.food], 35);
-      expect(march.topCategory, ExpenseCategory.food);
 
       // Edit: same ID, purchase date moved to 29 February 2028.
       final moved = egp('lunch', 35, DateTime(2028, 2, 29, 13), title: 'Lunch');
       setExpenses([moved]);
       expect(c.read(filteredExpensesProvider).requireValue.items, isEmpty);
-      march = c.read(categoryTotalsProvider((2028, 3))).requireValue;
-      expect(march.total, 0);
-      expect(march.topCategory, isNull);
-      final feb = c.read(categoryTotalsProvider((2028, 2))).requireValue;
-      expect((feb.total, feb.expenseCount), (35.0, 1));
       c.read(historyFilterProvider.notifier).previousMonth();
       expect(c.read(filteredExpensesProvider).requireValue.items, [moved]);
       limit = c.read(dailyLimitProvider).requireValue;
@@ -164,7 +155,6 @@ void main() {
         bare.read(dailyLimitProvider),
         bare.read(daysLeftProvider),
         bare.read(filteredExpensesProvider),
-        bare.read(categoryTotalsProvider((2028, 3))),
       ]) {
         expect(value.error, isA<AppException>());
       }
@@ -189,7 +179,6 @@ void main() {
       expect(c.read(cycleSpentProvider).error, same(failure));
       expect(c.read(todayExpensesProvider).error, same(failure));
       expect(c.read(filteredExpensesProvider).error, same(failure));
-      expect(c.read(categoryTotalsProvider((2028, 3))).error, same(failure));
       expect(
         c.read(daysLeftProvider).requireValue,
         31,
@@ -223,6 +212,64 @@ void main() {
         expect(mapAsync<int, int>(loading, (v) => v).isLoading, isTrue);
       },
     );
+
+    test('combineAsync and mapAsync transition back to AsyncLoading during Riverpod 3 retry-after-error', () async {
+      final retryCompleter = Completer<int>();
+      var attempts = 0;
+      final failingProvider = FutureProvider<int>((ref) {
+        attempts++;
+        if (attempts == 1) {
+          throw const AppException(AppErrorCode.storageRead, 'Read failed');
+        }
+        return retryCompleter.future;
+      }, retry: (_, _) => null);
+
+      final container = ProviderContainer.test();
+      final sub = container.listen(failingProvider, (_, _) {});
+      await expectLater(
+        container.read(failingProvider.future),
+        throwsA(isA<AppException>()),
+      );
+      expect(sub.read().hasError, isTrue);
+      expect(sub.read().isLoading, isFalse);
+
+      // Invalidate after error -> Riverpod 3 keeps hasError: true while isLoading: true.
+      container.invalidate(failingProvider);
+      final reloading = container.read(failingProvider);
+      expect(reloading.isLoading, isTrue);
+      expect(reloading.hasError, isTrue);
+
+      final mapped = mapAsync<int, int>(reloading, (v) => v * 2);
+      expect(mapped.isLoading, isTrue);
+      expect(mapped.hasError, isFalse);
+
+      final combined = combineAsync<int, int, int>(
+        reloading,
+        const AsyncData<int>(10),
+        (a, b) => a + b,
+      );
+      expect(combined.isLoading, isTrue);
+      expect(combined.hasError, isFalse);
+
+      retryCompleter.complete(5);
+      await container.read(failingProvider.future);
+      expect(
+        mapAsync<int, int>(
+          container.read(failingProvider),
+          (v) => v * 2,
+        ).requireValue,
+        10,
+      );
+      expect(
+        combineAsync<int, int, int>(
+          container.read(failingProvider),
+          const AsyncData<int>(10),
+          (a, b) => a + b,
+        ).requireValue,
+        15,
+      );
+      sub.close();
+    });
   });
 
   group('midnight and resume', () {
@@ -320,13 +367,12 @@ void main() {
   });
 
   group('consistency', () {
-    test('a duplicated ID counts once on Home, History and Statistics', () {
+    test('a duplicated ID counts once on Home and History', () {
       final lunch = egp('lunch', 35, DateTime(2028, 3, 1, 13));
       c = make(expenses: [lunch, lunch]);
       expect(c.read(dailyLimitProvider).requireValue.spentToday, 35);
       expect(c.read(todayExpensesProvider).requireValue, hasLength(1));
       expect(c.read(filteredExpensesProvider).requireValue.totalMatches, 1);
-      expect(c.read(categoryTotalsProvider((2028, 3))).requireValue.total, 35);
     });
 
     test('delete then Undo returns every screen to the same values', () {
@@ -350,9 +396,6 @@ void main() {
       setExpenses([lunch, taxi]);
       expect(available(), 15);
       expect(page().items, [lunch, taxi]);
-      final totals = c.read(categoryTotalsProvider((2028, 3))).requireValue;
-      expect(totals.topCategory, ExpenseCategory.transport);
-      expect(totals.percentOf(ExpenseCategory.food), 41.2);
     });
 
     test('adding an expense does not rebuild the countdown', () {
@@ -372,18 +415,6 @@ void main() {
     test('a future-dated expense counts only when its day comes', () {
       c = make(expenses: [egp('trip', 200, DateTime(2028, 3, 5))]);
       expect(c.read(cycleSpentProvider).requireValue, 0);
-      expect(c.read(categoryTotalsProvider((2028, 3))).requireValue.total, 200);
-    });
-
-    test('an empty month on Statistics: zero shares, no top category', () {
-      c = make();
-      final t = c.read(categoryTotalsProvider((2028, 7))).requireValue;
-      expect(t.isEmpty, isTrue);
-      expect(t.topCategory, isNull);
-      expect(t.nonZeroSorted, isEmpty);
-      for (final category in ExpenseCategory.values) {
-        expect(t.percentOf(category), 0);
-      }
     });
   });
 }

@@ -33,6 +33,12 @@ final class EgpFormatter {
     'en_US',
   );
 
+  /// Shared short timestamp formatter for exchange rates and receipts.
+  static final DateFormat _rateTimestampFormat = DateFormat(
+    'MMM d, HH:mm',
+    'en_US',
+  );
+
   /// Formats [amount] as EGP with 2 decimals, e.g. `EGP 1,550.00`.
   static String egp(double amount) => _format(amount, egpPrefix, _egpFormat);
 
@@ -43,6 +49,17 @@ final class EgpFormatter {
   /// Formats [amount] as EGP with no decimals, e.g. `EGP 1,550`, for tight spaces.
   static String compact(double amount) =>
       _format(amount, egpPrefix, _compactFormat);
+
+  /// Formats an exchange [rate] to 2 decimal places, or `'—'` if non-positive
+  /// or non-finite.
+  static String formatRate(double rate) {
+    if (!rate.isFinite || rate <= 0) return '—';
+    return rate.toStringAsFixed(2);
+  }
+
+  /// Formats a rate or receipt [timestamp] in local time, e.g. `Dec 18, 10:30`.
+  static String formatRateTimestamp(DateTime timestamp) =>
+      _rateTimestampFormat.format(timestamp.toLocal());
 
   /// Applies [prefix] to the absolute value of [amount], adding a leading
   /// minus when [amount] is negative so the result is `-EGP 20.00` rather

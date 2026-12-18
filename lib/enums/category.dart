@@ -76,7 +76,9 @@ enum ExpenseCategory {
   static ExpenseCategory fromJson(Object? value) {
     if (value is! String || value.trim().isEmpty) {
       throw FormatException(
-          'Field "category" is required and must be a string', value);
+        'Field "category" is required and must be a string',
+        value,
+      );
     }
     return tryParse(value) ?? ExpenseCategory.other;
   }

@@ -35,6 +35,30 @@ class _ErrorStartupNotifier extends StartupNotifier {
   }
 }
 
+class _RetryTransitionStartupNotifier extends StartupNotifier {
+  int buildCalls = 0;
+  Completer<StartupState>? retryCompleter;
+
+  @override
+  Future<StartupState> build() {
+    buildCalls++;
+    if (buildCalls == 1) {
+      return Future<StartupState>.error(
+        const AppException(
+          AppErrorCode.storageRead,
+          'Simulated startup read failure',
+        ),
+      );
+    }
+    return (retryCompleter ??= Completer<StartupState>()).future;
+  }
+
+  @override
+  void retry() {
+    ref.invalidateSelf();
+  }
+}
+
 void main() {
   testWidgets('shows onboarding when not onboarded', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -79,6 +103,38 @@ void main() {
       await tester.tap(find.text('Try again'));
       await tester.pump();
       expect(notifier.retryCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'startup Retry-after-Error visibly transitions back to LoadingView before resolving',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final notifier = _RetryTransitionStartupNotifier();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [initialLoadProvider.overrideWith(() => notifier)],
+          child: const HassebApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ErrorView), findsOneWidget);
+      expect(find.byType(LoadingView), findsNothing);
+      expect(notifier.buildCalls, 1);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+
+      expect(notifier.buildCalls, 2);
+      expect(find.byType(LoadingView), findsOneWidget);
+      expect(find.byType(ErrorView), findsNothing);
+
+      notifier.retryCompleter!.complete(const StartupState());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LoadingView), findsNothing);
+      expect(find.byType(OnboardingPage), findsOneWidget);
     },
   );
 

@@ -192,6 +192,10 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
     if (!ref.mounted) return;
     _cancelExpiry();
     final generation = ++_generation;
+    // Riverpod 3's AsyncNotifier.state setter runs asyncTransition() with
+    // copyWithPrevious(previous), preserving an existing RateQuote while
+    // loading so the UI keeps displaying the previous rate with an inline
+    // spinner instead of blanking out.
     state = const AsyncLoading<RateQuote>();
     final CurrencyService service;
     try {

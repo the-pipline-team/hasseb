@@ -59,9 +59,7 @@ class CategoryGridPicker extends StatelessWidget {
                   children: <Widget>[
                     for (var col = 0; col < columns; col++) ...<Widget>[
                       if (col > 0) const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: _buildCell(row * columns + col),
-                      ),
+                      Expanded(child: _buildCell(row * columns + col)),
                     ],
                   ],
                 ),

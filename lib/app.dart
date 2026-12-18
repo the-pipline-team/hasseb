@@ -44,6 +44,7 @@ class _HassebAppState extends ConsumerState<HassebApp>
     final themeMode = ref.watch(themeProvider);
     final startup = ref.watch(initialLoadProvider);
     return startup.when(
+      skipLoadingOnRefresh: false,
       loading: () => _buildGateApp(
         themeMode,
         const Center(
@@ -56,9 +57,10 @@ class _HassebAppState extends ConsumerState<HassebApp>
       error: (err, _) => _buildGateApp(
         themeMode,
         ErrorView(
-          message: err is AppException
-              ? err.userMessage
-              : 'Could not load your data.',
+          message: AppException.friendlyMessage(
+            err,
+            fallback: 'Could not load your data.',
+          ),
           onRetry: () => ref.read(initialLoadProvider.notifier).retry(),
         ),
       ),

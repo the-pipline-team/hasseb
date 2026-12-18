@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/formatters/egp_formatter.dart';
 import '../../core/utils/date_cycle_utils.dart';
+import '../../core/utils/expense_id_generator.dart';
 import '../../core/validators/expense_validator.dart';
 import '../../enums/category.dart';
 import '../../enums/wallet.dart';
@@ -16,16 +17,13 @@ import '../../providers/today_provider.dart';
 import '../../router.dart';
 import '../../services/currency_service.dart';
 import '../../theme/theme.dart';
-import '../../widgets/atmospheric_background.dart';
 import '../../widgets/category_grid_picker.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/pill_button.dart';
 import '../../widgets/state_widgets.dart';
+import '../shared/expense_ui_helpers.dart';
 
 final DateFormat _dateChipFormat = DateFormat('EEE, MMM d', 'en_US');
-final DateFormat _rateTimestampFormat = DateFormat('MMM d, HH:mm', 'en_US');
-
-int _expenseIdSequence = 0;
 
 /// Full-screen Add / Edit Expense form wired to P1/P2/P3 providers.
 ///
@@ -186,15 +184,13 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
   Future<void> _openDatePicker(DateTime today) async {
     if (_isSaving) return;
     FocusScope.of(context).unfocus();
+    final todayDate = DateTime(today.year, today.month, today.day);
     final earliestYear = _selectedDate.year < 2020 ? _selectedDate.year : 2020;
-    final latestYear = _selectedDate.year > today.year
-        ? _selectedDate.year + 1
-        : today.year + 1;
     final firstDate = DateTime(earliestYear, 1, 1);
-    final lastDate = DateTime(latestYear, 12, 31);
     final initialDate = _selectedDate.isBefore(firstDate)
         ? firstDate
-        : (_selectedDate.isAfter(lastDate) ? lastDate : _selectedDate);
+        : _selectedDate;
+    final lastDate = initialDate.isAfter(todayDate) ? initialDate : todayDate;
 
     final picked = await showDatePicker(
       context: context,
@@ -229,9 +225,9 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
           ),
           content: Text(
             'The live ${quote.rate.currencyCode} rate is timestamped '
-            '${_formatRateTimestamp(quote.rate.timestamp)}, which is ahead of '
+            '${EgpFormatter.formatRateTimestamp(quote.rate.timestamp)}, which is ahead of '
             'your device clock. Save using 1 ${quote.rate.currencyCode} = '
-            '${_formatRate(quote.rate.rate)} EGP anyway?',
+            '${EgpFormatter.formatRate(quote.rate.rate)} EGP anyway?',
             style: AppTypography.bodyMd.copyWith(color: colors.onSurfaceMuted),
           ),
           actions: <Widget>[
@@ -305,7 +301,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
         final Expense expense;
         if (selectedCurrency == Expense.egpCode) {
           expense = Expense.egp(
-            id: _nextExpenseId(now),
+            id: nextExpenseId(now),
             title: trimmedTitle,
             amount: parsedAmount,
             category: selectedCategory,
@@ -325,7 +321,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
             if (!mounted || !confirmed) return;
           }
           expense = Expense.foreign(
-            id: _nextExpenseId(now),
+            id: nextExpenseId(now),
             title: trimmedTitle,
             amount: parsedAmount,
             rate: quote.rate,
@@ -405,7 +401,10 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
     } catch (error) {
       if (!mounted) return;
       _showSnackBar(
-        _friendlyError(error, 'Could not save expense. Please try again.'),
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not save expense. Please try again.',
+        ),
       );
     } finally {
       if (mounted) {
@@ -430,10 +429,11 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
 
     if (_isEditMode && !_initializedEdit) {
       final expensesAsync = ref.watch(expensesProvider);
-      if (expensesAsync.isLoading && !expensesAsync.hasValue) {
+      if (expensesAsync.isLoading &&
+          (!expensesAsync.hasValue || expensesAsync.hasError)) {
         return _buildScaffoldShell(
           horizontalPadding: horizontalPadding,
-          body: const Center(
+          body: const ScrollableStateWrapper(
             child: Padding(
               padding: EdgeInsets.all(AppSpacing.xl),
               child: LoadingView(message: 'Loading expense...'),
@@ -444,25 +444,25 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
       if (!expensesAsync.isLoading && expensesAsync.hasError) {
         return _buildScaffoldShell(
           horizontalPadding: horizontalPadding,
-          body: SingleChildScrollView(
+          body: ScrollableStateWrapper(
             child: ErrorView(
-              message: _friendlyError(
+              message: AppException.friendlyMessage(
                 expensesAsync.error!,
-                'Could not load expense.',
+                fallback: 'Could not load expense.',
               ),
               onRetry: () => ref.invalidate(expensesProvider),
             ),
           ),
         );
       }
-      final existing = _findExpense(
+      final existing = findExpenseById(
         expensesAsync.value ?? const <Expense>[],
         widget.expenseId!,
       );
       if (existing == null) {
         return _buildScaffoldShell(
           horizontalPadding: horizontalPadding,
-          body: SingleChildScrollView(
+          body: ScrollableStateWrapper(
             child: EmptyView(
               icon: Icons.receipt_long_outlined,
               title: 'Expense not found',
@@ -491,7 +491,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
         CategoryPickerItem(
           id: category.jsonValue,
           label: category.label,
-          icon: _categoryIcon(category),
+          icon: categoryIcon(category),
         ),
     ];
 
@@ -566,7 +566,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                         for (final wallet in Wallet.values)
                           _SelectablePillChip(
                             label: wallet.label,
-                            icon: _walletIcon(wallet),
+                            icon: walletIcon(wallet),
                             selected: wallet == _wallet,
                             enabled: !_isSaving,
                             onTap: () => _selectWallet(wallet),
@@ -613,26 +613,24 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
   }) {
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: AtmosphericBackground(
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  AppSpacing.md,
-                  horizontalPadding,
-                  AppSpacing.sm,
-                ),
-                child: _HeaderBar(
-                  title: _isEditMode ? 'Edit expense' : 'Add expense',
-                  onClose: _safeBack,
-                ),
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                horizontalPadding,
+                AppSpacing.md,
+                horizontalPadding,
+                AppSpacing.sm,
               ),
-              Expanded(child: body),
-            ],
-          ),
+              child: _HeaderBar(
+                title: _isEditMode ? 'Edit expense' : 'Add expense',
+                onClose: _safeBack,
+              ),
+            ),
+            Expanded(child: body),
+          ],
         ),
       ),
     );
@@ -937,7 +935,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
                 foreground: colors.onSurface,
               ),
               Text(
-                '1 $currencyCode = ${_formatRate(orig.exchangeRate)} EGP',
+                '1 $currencyCode = ${EgpFormatter.formatRate(orig.exchangeRate)} EGP',
                 style: AppTypography.tabular(
                   AppTypography.bodySm.copyWith(color: colors.onSurface),
                 ),
@@ -972,7 +970,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Quoted ${_formatRateTimestamp(orig.exchangeRateTimestamp)}',
+            'Quoted ${EgpFormatter.formatRateTimestamp(orig.exchangeRateTimestamp)}',
             style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
           ),
         ],
@@ -980,7 +978,9 @@ class _CurrencyConversionStrip extends StatelessWidget {
     }
 
     final asyncState = quoteAsync;
-    if (asyncState == null || (asyncState.isLoading && !asyncState.hasValue)) {
+    if (asyncState == null ||
+        (asyncState.isLoading &&
+            (!asyncState.hasValue || asyncState.hasError))) {
       return Row(
         children: <Widget>[
           SizedBox(
@@ -1005,9 +1005,9 @@ class _CurrencyConversionStrip extends StatelessWidget {
     }
 
     if (!asyncState.isLoading && asyncState.hasError) {
-      final errorMessage = _friendlyError(
+      final errorMessage = AppException.friendlyMessage(
         asyncState.error!,
-        "Couldn't load $currencyCode rate.",
+        fallback: "Couldn't load $currencyCode rate.",
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1080,7 +1080,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
                     foreground: isLive ? colors.mintText : colors.onSurface,
                   ),
                   Text(
-                    '1 $currencyCode = ${_formatRate(quote.rate.rate)} EGP',
+                    '1 $currencyCode = ${EgpFormatter.formatRate(quote.rate.rate)} EGP',
                     style: AppTypography.tabular(
                       AppTypography.bodySm.copyWith(color: colors.onSurface),
                     ),
@@ -1132,7 +1132,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
         ],
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'Rate ${_formatRateTimestamp(quote.rate.timestamp)} · '
+          'Rate ${EgpFormatter.formatRateTimestamp(quote.rate.timestamp)} · '
           '${CurrencyService.attributionText}',
           style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
         ),
@@ -1595,34 +1595,12 @@ class _CurrencyOptionRow extends StatelessWidget {
   }
 }
 
-Expense? _findExpense(List<Expense> expenses, String rawId) {
-  for (final expense in expenses) {
-    if (expense.id == rawId) return expense;
-  }
-  try {
-    final decoded = Uri.decodeComponent(rawId);
-    if (decoded != rawId) {
-      for (final expense in expenses) {
-        if (expense.id == decoded) return expense;
-      }
-    }
-  } on ArgumentError {
-    // Ignore malformed percent-encoding and treat as not found.
-  }
-  return null;
-}
-
 String _formatEditableAmount(double amount) {
   if (amount == amount.truncateToDouble()) {
     return amount.toStringAsFixed(0);
   }
   return amount.toStringAsFixed(2);
 }
-
-String _formatRate(double rate) => rate.toStringAsFixed(2);
-
-String _formatRateTimestamp(DateTime timestamp) =>
-    _rateTimestampFormat.format(timestamp.toLocal());
 
 String _currencyName(String code) => switch (code) {
   'EGP' => 'Egyptian Pound',
@@ -1633,30 +1611,3 @@ String _currencyName(String code) => switch (code) {
   'GBP' => 'British Pound',
   _ => code,
 };
-
-IconData _categoryIcon(ExpenseCategory category) => switch (category) {
-  ExpenseCategory.food => Icons.restaurant_outlined,
-  ExpenseCategory.transport => Icons.directions_bus_outlined,
-  ExpenseCategory.phoneInternet => Icons.wifi_outlined,
-  ExpenseCategory.studyMaterials => Icons.menu_book_outlined,
-  ExpenseCategory.outings => Icons.local_activity_outlined,
-  ExpenseCategory.bills => Icons.receipt_outlined,
-  ExpenseCategory.health => Icons.medical_services_outlined,
-  ExpenseCategory.other => Icons.category_outlined,
-};
-
-IconData _walletIcon(Wallet wallet) => switch (wallet) {
-  Wallet.cash => Icons.payments_outlined,
-  Wallet.card => Icons.credit_card_outlined,
-  Wallet.mobileWallet => Icons.smartphone_rounded,
-};
-
-String _friendlyError(Object error, String fallback) {
-  if (error is AppException) return error.userMessage;
-  return fallback;
-}
-
-String _nextExpenseId(DateTime now) {
-  _expenseIdSequence++;
-  return 'exp_${now.microsecondsSinceEpoch}_$_expenseIdSequence';
-}

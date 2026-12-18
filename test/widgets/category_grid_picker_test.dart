@@ -30,24 +30,15 @@ const List<CategoryPickerItem> _sampleItems = <CategoryPickerItem>[
     label: 'Outings',
     icon: Icons.local_activity_outlined,
   ),
-  CategoryPickerItem(
-    id: 'bills',
-    label: 'Bills',
-    icon: Icons.receipt_outlined,
-  ),
+  CategoryPickerItem(id: 'bills', label: 'Bills', icon: Icons.receipt_outlined),
 ];
 
-Widget _wrapPicker(
-  Widget child, {
-  ThemeData? theme,
-  double textScale = 1.0,
-}) {
+Widget _wrapPicker(Widget child, {ThemeData? theme, double textScale = 1.0}) {
   return MaterialApp(
     theme: theme ?? AppTheme.light,
     builder: (context, inner) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-      ),
+      data: MediaQuery.of(context)
+          .copyWith(textScaler: TextScaler.linear(textScale)),
       child: inner!,
     ),
     home: AtmosphericBackground(
@@ -125,10 +116,7 @@ void main() {
           expect(foodText.style?.color, theme.colorScheme.onPrimary);
 
           final foodInk = tester.widget<Ink>(
-            find.ancestor(
-              of: find.text('Food'),
-              matching: find.byType(Ink),
-            ),
+            find.ancestor(of: find.text('Food'), matching: find.byType(Ink)),
           );
           final decoration = foodInk.decoration as BoxDecoration?;
           expect(decoration?.color, theme.colorScheme.primary);

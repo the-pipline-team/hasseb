@@ -31,18 +31,27 @@ final settingsSourceProvider = Provider<AsyncValue<AppSettings>>(
   (ref) => ref.watch(settingsProvider),
 );
 
-/// Combines two async inputs: the first error wins, then loading, then
-/// [combine] on both values. While P1 reloads with previous data, the old
-/// values are used (no flash to a spinner). An exception thrown by
-/// [combine] becomes an [AsyncError], never a crash of the provider.
+/// Combines two async inputs: a settled error wins, then loading (including a
+/// Riverpod 3 retry-after-error where both `isLoading` and `hasError` are true),
+/// then [combine] on both values. While P1 reloads with previous data and no
+/// error, the old values are used (no flash to a spinner). An exception thrown
+/// by [combine] becomes an [AsyncError], never a crash of the provider.
 AsyncValue<R> combineAsync<A, B, R>(
   AsyncValue<A> a,
   AsyncValue<B> b,
   R Function(A a, B b) combine,
 ) {
-  if (a.hasError) return AsyncError<R>(a.error!, a.stackTrace!);
-  if (b.hasError) return AsyncError<R>(b.error!, b.stackTrace!);
-  if (!a.hasValue || !b.hasValue) return AsyncLoading<R>();
+  final aReloadingError = a.isLoading && a.hasError;
+  final bReloadingError = b.isLoading && b.hasError;
+  if (!aReloadingError && a.hasError) {
+    return AsyncError<R>(a.error!, a.stackTrace!);
+  }
+  if (!bReloadingError && b.hasError) {
+    return AsyncError<R>(b.error!, b.stackTrace!);
+  }
+  if (aReloadingError || bReloadingError || !a.hasValue || !b.hasValue) {
+    return AsyncLoading<R>();
+  }
   try {
     return AsyncData<R>(combine(a.requireValue, b.requireValue));
   } catch (error, stackTrace) {
@@ -53,6 +62,7 @@ AsyncValue<R> combineAsync<A, B, R>(
 /// One async input mapped through [map], with the same rules as
 /// [combineAsync].
 AsyncValue<R> mapAsync<A, R>(AsyncValue<A> a, R Function(A a) map) {
+  if (a.isLoading && (!a.hasValue || a.hasError)) return AsyncLoading<R>();
   if (a.hasError) return AsyncError<R>(a.error!, a.stackTrace!);
   if (!a.hasValue) return AsyncLoading<R>();
   try {

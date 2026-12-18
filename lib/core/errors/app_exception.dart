@@ -122,6 +122,17 @@ class AppException implements Exception {
     AppErrorCode.unknown => 'Something went wrong.',
   };
 
+  /// Returns [AppException.userMessage] when [error] is an [AppException], or
+  /// [fallback] otherwise. Keeps UI error handling consistent without exposing
+  /// internal exception details or `toString()` text.
+  static String friendlyMessage(
+    Object error, {
+    String fallback = 'Something went wrong.',
+  }) {
+    if (error is AppException) return error.userMessage;
+    return fallback;
+  }
+
   /// Safe for logs and crash reports (audit A4): prints the code, the
   /// developer [message] and only the TYPE of [cause]. The cause itself can
   /// hold raw stored JSON (expense titles and notes) or a network response,

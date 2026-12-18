@@ -26,6 +26,7 @@
 //
 // PURE DART — no Flutter imports.
 
+import '../core/constants/app_constants.dart';
 import '../core/utils/strict_date_time.dart';
 import '../enums/category.dart';
 import '../enums/wallet.dart';
@@ -39,7 +40,7 @@ import 'currency_rate.dart';
 /// altering data another screen is showing.
 class Expense {
   /// The base currency of the app.
-  static const String egpCode = 'EGP';
+  static const String egpCode = AppConstants.baseCurrencyCode;
 
   /// Creates an expense and checks every rule of the contract.
   ///
@@ -59,10 +60,10 @@ class Expense {
     required this.wallet,
     required this.date,
     String? note,
-  })  : title = title.trim(),
-        currencyCode = currencyCode.trim().toUpperCase(),
-        // An empty note is stored as null, so "no note" has one meaning.
-        note = (note == null || note.trim().isEmpty) ? null : note.trim() {
+  }) : title = title.trim(),
+       currencyCode = currencyCode.trim().toUpperCase(),
+       // An empty note is stored as null, so "no note" has one meaning.
+       note = (note == null || note.trim().isEmpty) ? null : note.trim() {
     _validate();
   }
 
@@ -180,24 +181,39 @@ class Expense {
     }
     if (!CurrencyRate.isValidCurrencyCode(currencyCode)) {
       throw ArgumentError.value(
-          currencyCode, 'currencyCode', 'Must be a 3-letter code');
+        currencyCode,
+        'currencyCode',
+        'Must be a 3-letter code',
+      );
     }
     if (!exchangeRate.isFinite || exchangeRate <= 0) {
       throw ArgumentError.value(
-          exchangeRate, 'exchangeRate', 'Must be greater than 0');
+        exchangeRate,
+        'exchangeRate',
+        'Must be greater than 0',
+      );
     }
     if (!amountInEgp.isFinite || amountInEgp <= 0) {
       throw ArgumentError.value(
-          amountInEgp, 'amountInEgp', 'Must be greater than 0');
+        amountInEgp,
+        'amountInEgp',
+        'Must be greater than 0',
+      );
     }
     // Rule 2: an EGP expense is never "converted".
     if (isEgp && exchangeRate != 1) {
       throw ArgumentError.value(
-          exchangeRate, 'exchangeRate', 'EGP expenses must use rate 1');
+        exchangeRate,
+        'exchangeRate',
+        'EGP expenses must use rate 1',
+      );
     }
     if (isEgp && amountInEgp != amount) {
       throw ArgumentError.value(
-          amountInEgp, 'amountInEgp', 'EGP expenses must equal amount');
+        amountInEgp,
+        'amountInEgp',
+        'EGP expenses must equal amount',
+      );
     }
     // Note: we deliberately do NOT recompute amount * exchangeRate and
     // compare it with amountInEgp. The stored snapshot is the source of
@@ -316,18 +332,18 @@ class Expense {
   ///   reported by an API.
   /// - `note` is always written (as null when empty), so the key set is stable.
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'amount': amount,
-        'currencyCode': currencyCode,
-        'exchangeRate': exchangeRate,
-        'amountInEgp': amountInEgp,
-        'exchangeRateTimestamp': exchangeRateTimestamp.toUtc().toIso8601String(),
-        'category': category.toJson(),
-        'wallet': wallet.toJson(),
-        'date': date.toLocal().toIso8601String(),
-        'note': note,
-      };
+    'id': id,
+    'title': title,
+    'amount': amount,
+    'currencyCode': currencyCode,
+    'exchangeRate': exchangeRate,
+    'amountInEgp': amountInEgp,
+    'exchangeRateTimestamp': exchangeRateTimestamp.toUtc().toIso8601String(),
+    'category': category.toJson(),
+    'wallet': wallet.toJson(),
+    'date': date.toLocal().toIso8601String(),
+    'note': note,
+  };
 
   /// The storage key of the month this expense belongs to, e.g.
   /// `expenses_2028_03`. Used by P1-T2/T4 for monthly persistence and
@@ -338,7 +354,7 @@ class Expense {
   static String monthKeyFor(DateTime date) {
     final local = date.toLocal();
     final month = local.month.toString().padLeft(2, '0');
-    return 'expenses_${local.year}_$month';
+    return '${AppConstants.expensesKeyPrefix}${local.year}_$month';
   }
 
   // Value equality over every field. Two expenses with the same ID but a
@@ -353,8 +369,7 @@ class Expense {
           other.currencyCode == currencyCode &&
           other.exchangeRate == exchangeRate &&
           other.amountInEgp == amountInEgp &&
-          other.exchangeRateTimestamp
-              .isAtSameMomentAs(exchangeRateTimestamp) &&
+          other.exchangeRateTimestamp.isAtSameMomentAs(exchangeRateTimestamp) &&
           other.category == category &&
           other.wallet == wallet &&
           other.date.isAtSameMomentAs(date) &&
@@ -362,18 +377,18 @@ class Expense {
 
   @override
   int get hashCode => Object.hash(
-        id,
-        title,
-        amount,
-        currencyCode,
-        exchangeRate,
-        amountInEgp,
-        exchangeRateTimestamp.microsecondsSinceEpoch,
-        category,
-        wallet,
-        date.microsecondsSinceEpoch,
-        note,
-      );
+    id,
+    title,
+    amount,
+    currencyCode,
+    exchangeRate,
+    amountInEgp,
+    exchangeRateTimestamp.microsecondsSinceEpoch,
+    category,
+    wallet,
+    date.microsecondsSinceEpoch,
+    note,
+  );
 
   @override
   String toString() =>

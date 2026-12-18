@@ -40,4 +40,18 @@ void main() {
     expect(EgpFormatter.egp(1234567.89), 'EGP 1,234,567.89');
     expect(EgpFormatter.compact(1234567), 'EGP 1,234,567');
   });
+
+  test('formatRate formats positive finite rates and guards invalid ones', () {
+    expect(EgpFormatter.formatRate(50), '50.00');
+    expect(EgpFormatter.formatRate(48.567), '48.57');
+    expect(EgpFormatter.formatRate(0), '—');
+    expect(EgpFormatter.formatRate(-5), '—');
+    expect(EgpFormatter.formatRate(double.nan), '—');
+    expect(EgpFormatter.formatRate(double.infinity), '—');
+  });
+
+  test('formatRateTimestamp formats local time cleanly', () {
+    final local = DateTime(2026, 12, 18, 9, 5);
+    expect(EgpFormatter.formatRateTimestamp(local), 'Dec 18, 09:05');
+  });
 }

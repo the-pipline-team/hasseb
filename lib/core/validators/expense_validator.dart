@@ -70,7 +70,8 @@ final class ExpenseValidator {
     return parsed;
   }
 
-  /// Validates a monthly budget. Required, numeric, greater than 0, below [maxAmount].
+  /// Validates a monthly budget. Required, numeric, greater than 0, at most
+  /// 2 decimals, and below [maxAmount].
   static String? monthlyBudget(String? value) {
     if (value == null) return 'Budget is required';
     final text = _normalizeDigits(value.trim());
@@ -78,6 +79,7 @@ final class ExpenseValidator {
     final parsed = double.tryParse(text);
     if (parsed == null || !parsed.isFinite) return 'Enter a valid budget';
     if (parsed <= 0) return 'Enter a budget greater than 0';
+    if (_decimalPlaces(text) > 2) return 'Use at most 2 decimal places';
     if (parsed > maxAmount) return 'Budget is too large';
     return null;
   }
@@ -106,7 +108,8 @@ final class ExpenseValidator {
     return null;
   }
 
-  /// Converts Arabic-Indic (`٠-٩`) and Persian (`۰-۹`) digits to `0-9`.
+  /// Converts Arabic-Indic (`٠-٩`), Persian (`۰-۹`) digits to `0-9`, and the
+  /// Arabic decimal separator (`٫`) to `.`.
   static String _normalizeDigits(String input) {
     final buffer = StringBuffer();
     for (final rune in input.runes) {
@@ -114,6 +117,8 @@ final class ExpenseValidator {
         buffer.writeCharCode(0x30 + rune - 0x0660);
       } else if (rune >= 0x06F0 && rune <= 0x06F9) {
         buffer.writeCharCode(0x30 + rune - 0x06F0);
+      } else if (rune == 0x066B) {
+        buffer.writeCharCode(0x2E);
       } else {
         buffer.writeCharCode(rune);
       }

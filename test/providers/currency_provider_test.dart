@@ -689,5 +689,46 @@ void main() {
       expect(sub.read().requireValue.isCached, isFalse);
       sub.close();
     });
+
+    test('refresh() and retry() preserve previous RateQuote value while loading is in flight', () async {
+      final (container, server) = await setUpContainer();
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      final previousQuote = await container.read(
+        currencyProvider('USD').future,
+      );
+      expect(sub.read().value, same(previousQuote));
+
+      // Gate the next network call so we can inspect in-flight loading state.
+      final gate = Completer<void>();
+      server.gate = gate;
+
+      final notifier = container.read(currencyProvider('USD').notifier);
+      final refreshFuture = notifier.refresh();
+      final inFlight = sub.read();
+      expect(inFlight.isLoading, isTrue);
+      expect(inFlight.hasValue, isTrue);
+      expect(inFlight.value, same(previousQuote));
+      expect(inFlight.hasError, isFalse);
+
+      gate.complete();
+      await refreshFuture;
+      expect(sub.read().isLoading, isFalse);
+      expect(sub.read().hasValue, isTrue);
+
+      // Also verify retry(forceRefresh: true) keeps previous value while loading.
+      final retryGate = Completer<void>();
+      server.gate = retryGate;
+      final beforeRetry = sub.read().requireValue;
+      final retryFuture = notifier.retry(forceRefresh: true);
+      final retryInFlight = sub.read();
+      expect(retryInFlight.isLoading, isTrue);
+      expect(retryInFlight.value, same(beforeRetry));
+
+      retryGate.complete();
+      await retryFuture;
+      expect(sub.read().isLoading, isFalse);
+      expect(sub.read().hasValue, isTrue);
+      sub.close();
+    });
   });
 }
