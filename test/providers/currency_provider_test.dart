@@ -105,7 +105,11 @@ class ScriptedService implements CurrencyService {
   final List<Completer<RateQuote>> calls = [];
 
   @override
-  Future<RateQuote> getRate(String currencyCode, {bool forSave = false}) {
+  Future<RateQuote> getRate(
+    String currencyCode, {
+    bool forSave = false,
+    bool forceRefresh = false,
+  }) {
     final call = Completer<RateQuote>();
     calls.add(call);
     return call.future;
@@ -652,6 +656,37 @@ void main() {
       server.gate = null;
       await notifier.retry();
       expect(sub.read().requireValue.rate.rate, closeTo(54.2564, 0.001));
+      sub.close();
+    });
+
+    test('refresh() bypasses fresh cache when online to stay Live, and falls back to Cached when offline without wiping cache', () async {
+      final (container, server) = await setUpContainer();
+      final sub = container.listen(currencyProvider('USD'), (_, _) {});
+      final initial = await container.read(currencyProvider('USD').future);
+      expect(initial.isCached, isFalse);
+      expect(server.calls, 1);
+
+      // Fresh cache now exists (< 24 h); explicit refresh() still hits Dio
+      // and keeps the quote Live rather than flipping it to Cached.
+      final notifier = container.read(currencyProvider('USD').notifier);
+      await notifier.refresh();
+      expect(server.calls, 2);
+      expect(sub.read().requireValue.isCached, isFalse);
+
+      // Go offline and refresh() -> attempts Dio, preserves cache, and
+      // gracefully falls back to Cached.
+      server.offline = true;
+      await notifier.refresh();
+      expect(server.calls, 3);
+      expect(sub.read().hasValue, isTrue);
+      expect(sub.read().requireValue.isCached, isTrue);
+      expect(store.readCachedRate('USD'), isNotNull);
+
+      // Back online -> refresh() returns Live again.
+      server.offline = false;
+      await notifier.refresh();
+      expect(server.calls, 4);
+      expect(sub.read().requireValue.isCached, isFalse);
       sub.close();
     });
   });

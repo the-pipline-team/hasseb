@@ -181,7 +181,15 @@ class CurrencyService {
   /// dated ahead of the phone clock is NOT preferred: a valid cached quote
   /// is returned instead if there is one; otherwise the live quote comes
   /// back with [RateQuote.isAheadOfClock] so the form asks to confirm.
-  Future<RateQuote> getRate(String currencyCode, {bool forSave = false}) async {
+  ///
+  /// [forceRefresh]: skips the fresh-cache shortcut (steps 1 and 1b) and
+  /// performs a live network request while keeping existing cached rates
+  /// untouched as an offline fallback if the request fails.
+  Future<RateQuote> getRate(
+    String currencyCode, {
+    bool forSave = false,
+    bool forceRefresh = false,
+  }) async {
     final code = currencyCode.trim().toUpperCase();
     if (!supportedCodes.contains(code)) {
       // N6: the caller's text is not echoed back.
@@ -191,38 +199,40 @@ class CurrencyService {
       );
     }
 
-    // 1. A valid cached quote from today's update is already the newest
-    //    rate. Fresh only if 0 ≤ age < 24 h (N3). One clock reading.
-    //    Only CONFIRMED storage (R7-2, R7-3, StorageService.loadCachedRate);
-    //    the clock is read after that wait.
-    final stored = await _storage.loadCachedRate(code);
-    final before = _clock();
-    final cached = stored != null && isValidQuote(stored, before)
-        ? stored
-        : null;
-    if (cached != null) {
-      final age = before.difference(cached.timestamp);
-      if (!age.isNegative && age < freshFor) {
-        return RateQuote(cached, isCached: true);
+    if (!forceRefresh) {
+      // 1. A valid cached quote from today's update is already the newest
+      //    rate. Fresh only if 0 ≤ age < 24 h (N3). One clock reading.
+      //    Only CONFIRMED storage (R7-2, R7-3, StorageService.loadCachedRate);
+      //    the clock is read after that wait.
+      final stored = await _storage.loadCachedRate(code);
+      final before = _clock();
+      final cached = stored != null && isValidQuote(stored, before)
+          ? stored
+          : null;
+      if (cached != null) {
+        final age = before.difference(cached.timestamp);
+        if (!age.isNegative && age < freshFor) {
+          return RateQuote(cached, isCached: true);
+        }
       }
-    }
 
-    // 1b. A live quote dated ahead of a slow phone clock is never cached
-    //     (A1), so without this every lookup would hit the network. This
-    //     session reuses it for [freshFor] after it arrived, still checked
-    //     against the skew limit at each use (reviewer #7). Memory only.
-    final session = _sessionLive[code];
-    if (session != null) {
-      final sinceFetch = before.difference(session.fetchedAt);
-      final aheadBy = session.rate.timestamp.difference(before);
-      if (!sinceFetch.isNegative &&
-          sinceFetch < freshFor &&
-          aheadBy <= networkClockSkew) {
-        return RateQuote(
-          session.rate,
-          isCached: false,
-          isAheadOfClock: session.rate.timestamp.isAfter(before),
-        );
+      // 1b. A live quote dated ahead of a slow phone clock is never cached
+      //     (A1), so without this every lookup would hit the network. This
+      //     session reuses it for [freshFor] after it arrived, still checked
+      //     against the skew limit at each use (reviewer #7). Memory only.
+      final session = _sessionLive[code];
+      if (session != null) {
+        final sinceFetch = before.difference(session.fetchedAt);
+        final aheadBy = session.rate.timestamp.difference(before);
+        if (!sinceFetch.isNegative &&
+            sinceFetch < freshFor &&
+            aheadBy <= networkClockSkew) {
+          return RateQuote(
+            session.rate,
+            isCached: false,
+            isAheadOfClock: session.rate.timestamp.isAfter(before),
+          );
+        }
       }
     }
 

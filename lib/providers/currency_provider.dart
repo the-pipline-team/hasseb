@@ -181,12 +181,53 @@ class CurrencyNotifier extends AsyncNotifier<RateQuote> {
     }
   }
 
-  /// Asks again, cache-first like the first lookup: a valid quote under
-  /// 24 h old is used with no request, otherwise a live request, otherwise
-  /// the newest valid cached quote. Keeps showing the previous quote while
-  /// loading, if there was one. Failures are shown through `state`.
-  Future<void> retry() async {
+  /// Performs an explicit live refresh (bypassing a fresh cache) while
+  /// preserving the existing cache as an offline fallback.
+  ///
+  /// Online → fetches live via Dio, updates the cache, and publishes a live
+  /// [RateQuote] (`isCached: false`). Offline → falls back to the existing
+  /// valid cached quote (`isCached: true`), or publishes [AsyncError] if no
+  /// cached quote is available. Keeps showing the previous quote while loading.
+  Future<void> refresh() async {
     if (!ref.mounted) return;
+    _cancelExpiry();
+    final generation = ++_generation;
+    state = const AsyncLoading<RateQuote>();
+    final CurrencyService service;
+    try {
+      service = ref.read(currencyServiceProvider);
+    } catch (error, stackTrace) {
+      _newest = Future<RateQuote>.error(error, stackTrace)..ignore();
+      if (ref.mounted && generation == _generation) {
+        state = AsyncError<RateQuote>(error, stackTrace);
+      }
+      return;
+    }
+    final lookup = service.getRate(currencyCode, forceRefresh: true);
+    _newest = lookup;
+    try {
+      final quote = await lookup;
+      if (ref.mounted && generation == _generation) {
+        state = AsyncData<RateQuote>(quote);
+        _armExpiry();
+      }
+    } catch (error, stackTrace) {
+      if (ref.mounted && generation == _generation) {
+        state = AsyncError<RateQuote>(error, stackTrace);
+      }
+    }
+  }
+
+  /// Retries or refreshes the rate. By default (`forceRefresh: true`), asks
+  /// the API live (preserving cached quotes as an offline fallback) so an
+  /// explicit user tap on Refresh / Retry never turns a live quote into a
+  /// cached one. Pass `forceRefresh: false` to use the cache-first reload.
+  Future<void> retry({bool forceRefresh = true}) async {
+    if (!ref.mounted) return;
+    if (forceRefresh) {
+      await refresh();
+      return;
+    }
     ref.invalidateSelf();
     try {
       await future;

@@ -1342,6 +1342,57 @@ void main() {
       expect(store.readCachedRates(), isEmpty);
     });
   });
+
+  group('forceRefresh (manual refresh)', () {
+    test(
+      'bypasses a fresh cache when online, updates cache, and returns Live',
+      () async {
+        // Pre-populate cache with a fresh quote (< 24 h old) at the same
+        // API publish timestamp to mirror ExchangeRate-API's daily cadence.
+        final freshCached = usdAt(fixtureTime, rate: 50);
+        final store = await sharedStore([freshCached]);
+        final server = FakeAdapter(json: realResponse());
+        final svc = serviceOn(store, server);
+
+        // Default cache-first lookup skips network.
+        final cachedQuote = await svc.getRate('USD');
+        expect(cachedQuote.isCached, isTrue);
+        expect(server.calls, 0);
+
+        // forceRefresh bypasses fresh cache, calls Dio live, and returns Live.
+        final liveQuote = await svc.getRate('USD', forceRefresh: true);
+        expect(server.calls, 1);
+        expect(liveQuote.isCached, isFalse);
+        expect(liveQuote.rate.rate, closeTo(54.2564, 0.0001));
+        expect(store.readCachedRate('USD')!.rate, closeTo(54.2564, 0.0001));
+      },
+    );
+
+    test('falls back to existing fresh cache when offline without wiping cached data', () async {
+      final freshCached = usdAt(fixtureTime, rate: 51.25);
+      final store = await sharedStore([freshCached]);
+      final server = FakeAdapter(error: DioExceptionType.connectionError);
+      final svc = serviceOn(store, server);
+
+      final fallback = await svc.getRate('USD', forceRefresh: true);
+      expect(server.calls, 1);
+      expect(fallback.isCached, isTrue);
+      expect(fallback.rate, freshCached);
+      expect(store.readCachedRate('USD'), freshCached);
+    });
+
+    test('throws rateUnavailable when offline with empty cache', () async {
+      final store = await sharedStore();
+      final server = FakeAdapter(error: DioExceptionType.connectionError);
+      final svc = serviceOn(store, server);
+
+      await expectLater(
+        svc.getRate('USD', forceRefresh: true),
+        throwsCode(AppErrorCode.rateUnavailable),
+      );
+      expect(server.calls, 1);
+    });
+  });
 }
 
 extension on CurrencyRate {
