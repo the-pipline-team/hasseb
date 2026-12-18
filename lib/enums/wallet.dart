@@ -51,7 +51,9 @@ enum Wallet {
   static Wallet fromJson(Object? value) {
     if (value is! String || value.trim().isEmpty) {
       throw FormatException(
-          'Field "wallet" is required and must be a string', value);
+        'Field "wallet" is required and must be a string',
+        value,
+      );
     }
     return tryParse(value) ?? defaultWallet;
   }

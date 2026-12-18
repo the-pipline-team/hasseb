@@ -9,6 +9,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_radius.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
+import '../../widgets/allowance_day_sheet.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/pill_button.dart';
 
@@ -45,11 +46,11 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 
   Future<void> _openCustomDayPicker() async {
     FocusScope.of(context).unfocus();
-    final picked = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _DayPickerSheet(selectedDay: _selectedDay),
+    final picked = await showAllowanceDaySheet(
+      context,
+      selectedDay: _selectedDay,
+      minDay: AppSettings.minAllowanceDay,
+      maxDay: AppSettings.maxAllowanceDay,
     );
     if (picked != null && mounted) {
       _selectDay(picked);
@@ -75,9 +76,10 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      final message = error is AppException
-          ? error.userMessage
-          : 'Could not save your budget. Please try again.';
+      final message = AppException.friendlyMessage(
+        error,
+        fallback: 'Could not save your budget. Please try again.',
+      );
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
@@ -506,145 +508,6 @@ class _CustomDayButton extends StatelessWidget {
                     color: colors.onSurfaceMuted,
                   ),
                 ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DayPickerSheet extends StatelessWidget {
-  const _DayPickerSheet({required this.selectedDay});
-
-  final int selectedDay;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final colorScheme = Theme.of(context).colorScheme;
-    final days = List<int>.generate(
-      AppSettings.maxAllowanceDay,
-      (index) => index + AppSettings.minAllowanceDay,
-    );
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(AppRadius.lg),
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.pageMargin,
-              AppSpacing.md,
-              AppSpacing.pageMargin,
-              AppSpacing.xl,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colors.track,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  'Choose allowance day',
-                  style: AppTypography.titleMd.copyWith(
-                    color: colors.onSurface,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  'Pick any day from 1 to 28 so every month has a reset date.',
-                  style: AppTypography.bodySm.copyWith(
-                    color: colors.onSurfaceMuted,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                GridView.count(
-                  crossAxisCount: 4,
-                  mainAxisSpacing: AppSpacing.sm,
-                  crossAxisSpacing: AppSpacing.sm,
-                  childAspectRatio: 1.6,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  children: <Widget>[
-                    for (final day in days)
-                      _SheetDayTile(
-                        day: day,
-                        selected: day == selectedDay,
-                        primaryColor: colorScheme.primary,
-                        onPrimaryColor: colorScheme.onPrimary,
-                        onTap: () => Navigator.of(context).pop(day),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SheetDayTile extends StatelessWidget {
-  const _SheetDayTile({
-    required this.day,
-    required this.selected,
-    required this.primaryColor,
-    required this.onPrimaryColor,
-    required this.onTap,
-  });
-
-  final int day;
-  final bool selected;
-  final Color primaryColor;
-  final Color onPrimaryColor;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final borderRadius = BorderRadius.circular(AppRadius.base);
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: 'Day $day',
-      child: Material(
-        type: MaterialType.transparency,
-        child: Ink(
-          decoration: BoxDecoration(
-            color: selected ? primaryColor : colors.glass,
-            border: selected ? null : Border.all(color: colors.glassBorder),
-            borderRadius: borderRadius,
-          ),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: borderRadius,
-            child: Center(
-              child: Text(
-                '$day',
-                style: AppTypography.labelLg.copyWith(
-                  color: selected ? onPrimaryColor : colors.onSurface,
-                ),
               ),
             ),
           ),

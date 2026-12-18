@@ -13,10 +13,12 @@ import 'package:hasseb/enums/wallet.dart';
 import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/models/currency_rate.dart';
 import 'package:hasseb/models/expense.dart';
+import 'package:hasseb/pages/home/home_page.dart';
 import 'package:hasseb/pages/onboarding/onboarding_page.dart';
 import 'package:hasseb/pages/settings/settings_page.dart';
 import 'package:hasseb/providers/currency_provider.dart';
 import 'package:hasseb/providers/expenses_provider.dart';
+import 'package:hasseb/providers/initial_load_provider.dart';
 import 'package:hasseb/providers/settings_provider.dart';
 import 'package:hasseb/providers/storage_provider.dart';
 import 'package:hasseb/providers/theme_provider.dart';
@@ -997,6 +999,87 @@ void main() {
         expect(find.byType(SettingsPage), findsOneWidget);
         expect(find.text('Could not save. Please try again.'), findsOneWidget);
         expect(find.text('Clear data'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Clear Data clears startup recovery warnings so no stale banner survives re-onboarding',
+      (tester) async {
+        // Seed corrupted pending_write journal so startup produces a recovery warning.
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'pending_write': '{broken json',
+          'settings': jsonEncode(
+            _sampleSettings(monthlyBudget: 3000, allowanceDay: 5).toJson(),
+          ),
+        });
+        final storage = await StorageService.create();
+        expect(storage.recoveryWarnings, isNotEmpty);
+
+        final adapter = _SwitchableRateAdapter();
+        final currencyService = CurrencyService(
+          storage,
+          adapter: adapter,
+          clock: () => _fixedNow,
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            clockProvider.overrideWithValue(() => _fixedNow),
+            storageProvider.overrideWith((ref) async => storage),
+            currencyServiceProvider.overrideWithValue(currencyService),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const HassebApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Startup warning is present on Home before Clear Data.
+        expect(
+          container.read(initialLoadProvider).requireValue.hasWarnings,
+          isTrue,
+        );
+        expect(find.byType(HomePage), findsOneWidget);
+        expect(find.text('Dismiss'), findsOneWidget);
+
+        // Navigate to Settings and confirm Clear data.
+        container.read(goRouterProvider).go(AppRoutes.settings);
+        await tester.pumpAndSettle();
+
+        final clearButton = find.text('Clear data');
+        await tester.ensureVisible(clearButton);
+        await tester.pumpAndSettle();
+        await tester.tap(clearButton);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Clear data'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Startup warnings and storage recovery warnings must be cleared.
+        expect(find.byType(OnboardingPage), findsOneWidget);
+        expect(
+          container.read(initialLoadProvider).requireValue.hasWarnings,
+          isFalse,
+        );
+        expect(storage.recoveryWarnings, isEmpty);
+
+        // Complete onboarding again and verify Home has NO stale warning banner.
+        await container
+            .read(settingsProvider.notifier)
+            .completeOnboarding(monthlyBudget: 2500, allowanceDay: 1);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(HomePage), findsOneWidget);
+        expect(find.text('Dismiss'), findsNothing);
       },
     );
   });

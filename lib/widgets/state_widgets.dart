@@ -3,6 +3,39 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 import 'pill_button.dart';
 
+/// Centers a state view (loading, error, or empty) inside a scrollable
+/// container so small screens and large text scales never overflow.
+class ScrollableStateWrapper extends StatelessWidget {
+  const ScrollableStateWrapper({
+    super.key,
+    required this.child,
+    this.bottomClearance = 0,
+    this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.manual,
+  });
+
+  final Widget child;
+  final double bottomClearance;
+  final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          keyboardDismissBehavior: keyboardDismissBehavior,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomClearance),
+              child: Center(child: child),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// A pulsing frosted placeholder shown while content loads.
 class LoadingView extends StatefulWidget {
   const LoadingView({super.key, this.message});

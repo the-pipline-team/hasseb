@@ -16,15 +16,15 @@ void main() {
   final savedAt = DateTime(2028, 3, 1, 13, 31);
 
   Expense lunch({String? note}) => Expense.egp(
-        id: 'exp-1',
-        title: 'Lunch',
-        amount: 35,
-        category: ExpenseCategory.food,
-        wallet: Wallet.cash,
-        date: march1,
-        savedAt: savedAt,
-        note: note,
-      );
+    id: 'exp-1',
+    title: 'Lunch',
+    amount: 35,
+    category: ExpenseCategory.food,
+    wallet: Wallet.cash,
+    date: march1,
+    savedAt: savedAt,
+    note: note,
+  );
 
   group('enums', () {
     test('known values round-trip through JSON', () {

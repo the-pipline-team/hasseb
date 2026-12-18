@@ -22,6 +22,7 @@ import '../../theme/theme.dart';
 import '../../widgets/expense_row.dart';
 import '../../widgets/floating_nav_bar.dart';
 import '../../widgets/state_widgets.dart';
+import '../shared/expense_ui_helpers.dart';
 
 final DateFormat _fullMonthFormat = DateFormat('MMMM yyyy', 'en_US');
 final DateFormat _compactMonthFormat = DateFormat('MMM yyyy', 'en_US');
@@ -119,7 +120,10 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
       if (!mounted) return;
       _presentSnackBar(
         messenger,
-        message: _friendlyError(error, 'Could not delete expense.'),
+        message: AppException.friendlyMessage(
+          error,
+          fallback: 'Could not delete expense.',
+        ),
         margin: _snackBarMargin(context),
       );
     } finally {
@@ -140,7 +144,10 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
       final margin = mounted ? _snackBarMargin(context) : fallbackMargin;
       _presentSnackBar(
         messenger,
-        message: _friendlyError(error, 'Could not restore expense.'),
+        message: AppException.friendlyMessage(
+          error,
+          fallback: 'Could not restore expense.',
+        ),
         margin: margin,
       );
     }
@@ -227,7 +234,6 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     final fullMonthLabel = _fullMonthFormat.format(selectedMonthDate);
     final compactMonthLabel = _compactMonthFormat.format(selectedMonthDate);
 
-    final colors = context.colors;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final useCompactMonth = screenWidth < 360 || textScale > 1.3;
@@ -271,23 +277,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: navClearance + AppSpacing.md,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.5, 1.0],
-                        colors: <Color>[
-                          colors.background.withValues(alpha: 0.0),
-                          colors.background.withValues(alpha: 0.85),
-                          colors.background,
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+                child: BottomFadeScrim(height: navClearance + AppSpacing.md),
               ),
           ],
         ),
@@ -335,8 +325,9 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
             child: header,
           ),
           Expanded(
-            child: _buildScrollableStateChild(
+            child: ScrollableStateWrapper(
               bottomClearance: navClearance,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: const Padding(
                 padding: EdgeInsets.all(AppSpacing.xl),
                 child: LoadingView(message: 'Loading expenses...'),
@@ -360,10 +351,14 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
             child: header,
           ),
           Expanded(
-            child: _buildScrollableStateChild(
+            child: ScrollableStateWrapper(
               bottomClearance: navClearance,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: ErrorView(
-                message: _friendlyError(error, 'Could not load your expenses.'),
+                message: AppException.friendlyMessage(
+                  error,
+                  fallback: 'Could not load your expenses.',
+                ),
                 onRetry: _retryLoad,
               ),
             ),
@@ -386,8 +381,9 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
             child: header,
           ),
           Expanded(
-            child: _buildScrollableStateChild(
+            child: ScrollableStateWrapper(
               bottomClearance: navClearance,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: EmptyView(
                 icon: Icons.receipt_long_outlined,
                 title: isCurrentMonth
@@ -522,7 +518,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                               entry.expense.amount,
                               entry.expense.currencyCode,
                             ),
-                      icon: _categoryIcon(entry.expense.category),
+                      icon: categoryIcon(entry.expense.category),
                       onTap: () => context.push(
                         AppRoutes.expenseDetails.replaceFirst(
                           ':id',
@@ -538,26 +534,6 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
           ),
         SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
       ],
-    );
-  }
-
-  Widget _buildScrollableStateChild({
-    required double bottomClearance,
-    required Widget child,
-  }) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Padding(
-              padding: EdgeInsets.only(bottom: bottomClearance),
-              child: Center(child: child),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -1194,19 +1170,3 @@ String _shortWalletLabel(Wallet wallet) => switch (wallet) {
 
 String _expenseSubtitle(Expense expense) =>
     '${expense.category.label} · ${_shortWalletLabel(expense.wallet)}';
-
-IconData _categoryIcon(ExpenseCategory category) => switch (category) {
-  ExpenseCategory.food => Icons.restaurant_outlined,
-  ExpenseCategory.transport => Icons.directions_bus_outlined,
-  ExpenseCategory.phoneInternet => Icons.wifi_outlined,
-  ExpenseCategory.studyMaterials => Icons.menu_book_outlined,
-  ExpenseCategory.outings => Icons.local_activity_outlined,
-  ExpenseCategory.bills => Icons.receipt_outlined,
-  ExpenseCategory.health => Icons.medical_services_outlined,
-  ExpenseCategory.other => Icons.category_outlined,
-};
-
-String _friendlyError(Object error, String fallback) {
-  if (error is AppException) return error.userMessage;
-  return fallback;
-}

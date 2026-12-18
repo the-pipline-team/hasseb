@@ -69,16 +69,19 @@ class _LoadingExpensesNotifier extends ExpensesNotifier {
 class _RetryableExpensesNotifier extends ExpensesNotifier {
   int buildCalls = 0;
   final Expense expense;
+  Completer<List<Expense>>? retryGate;
 
   _RetryableExpensesNotifier(this.expense);
 
   @override
-  Future<List<Expense>> build() async {
+  Future<List<Expense>> build() {
     buildCalls++;
     if (buildCalls == 1) {
-      throw const AppException(AppErrorCode.storageRead, 'Read failed');
+      return Future<List<Expense>>.error(
+        const AppException(AppErrorCode.storageRead, 'Read failed'),
+      );
     }
-    return <Expense>[expense];
+    return (retryGate ??= Completer<List<Expense>>()).future;
   }
 }
 
@@ -319,6 +322,39 @@ void main() {
       await tester.pumpAndSettle();
       expect(expensesNotifier.added.length, 1);
     });
+
+    testWidgets(
+      'date picker clamps lastDate to today and allows selecting past dates',
+      (tester) async {
+        final expensesNotifier = _FakeExpensesNotifier(const <Expense>[]);
+
+        await tester.pumpWidget(
+          _buildTestApp(expensesNotifier: expensesNotifier),
+        );
+        await tester.pumpAndSettle();
+
+        // Open date picker chip ("Fri, Dec 18").
+        final dateChip = find.bySemanticsLabel(RegExp(r'^Pick date,'));
+        await tester.ensureVisible(dateChip);
+        await tester.pumpAndSettle();
+        await tester.tap(dateChip);
+        await tester.pumpAndSettle();
+
+        // CalendarDatePicker inside showDatePicker must clamp lastDate to today (Dec 18).
+        final calendar = tester.widget<CalendarDatePicker>(
+          find.byType(CalendarDatePicker),
+        );
+        expect(calendar.lastDate, DateTime(2026, 12, 18));
+
+        // Selecting a past date (Dec 10) works and updates the chip.
+        await tester.tap(find.text('10'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Thu, Dec 10'), findsOneWidget);
+      },
+    );
   });
 
   group('AddEditExpensePage - Live Dio currency conversion', () {
@@ -521,10 +557,7 @@ void main() {
       final retryNotifier = _RetryableExpensesNotifier(expense);
 
       await tester.pumpWidget(
-        _buildTestApp(
-          expenseId: 'exp-1',
-          expensesNotifier: retryNotifier,
-        ),
+        _buildTestApp(expenseId: 'exp-1', expensesNotifier: retryNotifier),
       );
       await tester.pumpAndSettle();
 
@@ -532,12 +565,62 @@ void main() {
       expect(find.text('Could not read your saved data.'), findsOneWidget);
 
       await tester.tap(find.text('Try again'));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
       expect(retryNotifier.buildCalls, 2);
+      expect(find.byType(LoadingView), findsOneWidget);
+      expect(find.byType(ErrorView), findsNothing);
+
+      retryNotifier.retryGate!.complete(<Expense>[expense]);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LoadingView), findsNothing);
       expect(find.text('Metro'), findsOneWidget);
       expect(find.text('Save changes'), findsOneWidget);
     });
+
+    testWidgets(
+      'edit mode guards date picker when existing expense date is after today',
+      (tester) async {
+        final futureExpense = Expense.egp(
+          id: 'exp-future',
+          title: 'Prebooked ticket',
+          amount: 120,
+          category: ExpenseCategory.transport,
+          wallet: Wallet.card,
+          date: DateTime(2026, 12, 25, 12, 0),
+          savedAt: DateTime(2026, 12, 18, 9, 0),
+        );
+        final expensesNotifier = _FakeExpensesNotifier(<Expense>[
+          futureExpense,
+        ]);
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            expenseId: 'exp-future',
+            expensesNotifier: expensesNotifier,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final dateChip = find.bySemanticsLabel(RegExp(r'^Pick date,'));
+        await tester.ensureVisible(dateChip);
+        await tester.pumpAndSettle();
+        await tester.tap(dateChip);
+        await tester.pumpAndSettle();
+
+        // Must open cleanly without asserting initialDate <= lastDate.
+        final calendar = tester.widget<CalendarDatePicker>(
+          find.byType(CalendarDatePicker),
+        );
+        expect(calendar.initialDate, DateTime(2026, 12, 25));
+        expect(calendar.lastDate, DateTime(2026, 12, 25));
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       'shows EmptyView for missing expense ID and never displays null',
@@ -691,7 +774,8 @@ void main() {
           foreignExpense,
         ]);
         final adapter = _SwitchableRateAdapter()
-          ..usdPerEgp = 0.02 // 50.00
+          ..usdPerEgp =
+              0.02 // 50.00
           ..timestampUnix =
               DateTime.utc(2026, 12, 1, 10, 0).millisecondsSinceEpoch ~/ 1000;
         final currencyService = await _createCurrencyService(

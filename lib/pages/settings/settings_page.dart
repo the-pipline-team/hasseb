@@ -1,26 +1,25 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/errors/app_exception.dart';
+import '../../core/formatters/egp_formatter.dart';
 import '../../core/validators/expense_validator.dart';
 import '../../models/app_settings.dart';
 import '../../models/expense.dart';
 import '../../providers/currency_provider.dart';
 import '../../providers/expenses_provider.dart';
 import '../../providers/history_filter_provider.dart';
+import '../../providers/initial_load_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/storage_provider.dart';
 import '../../router.dart';
 import '../../services/currency_service.dart';
 import '../../theme/theme.dart';
-import '../../widgets/atmospheric_background.dart';
+import '../../widgets/allowance_day_sheet.dart';
 import '../../widgets/floating_nav_bar.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/state_widgets.dart';
-
-final DateFormat _rateTimestampFormat = DateFormat('MMM d, HH:mm', 'en_US');
 
 /// Settings screen for monthly budget, allowance day, app theme, live Dio
 /// exchange-rate status, and full local data reset.
@@ -117,7 +116,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _showSnackBar('Monthly budget updated');
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not update monthly budget.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not update monthly budget.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isSavingBudget = false);
@@ -129,12 +133,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (_isSavingAllowanceDay || _isClearing) return;
     FocusScope.of(context).unfocus();
 
-    final picked = await showModalBottomSheet<int>(
-      context: context,
+    final picked = await showAllowanceDaySheet(
+      context,
+      selectedDay: currentDay,
+      minDay: AppSettings.minAllowanceDay,
+      maxDay: AppSettings.maxAllowanceDay,
       useRootNavigator: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _AllowanceDayPickerSheet(selectedDay: currentDay),
     );
     if (!mounted || picked == null || picked == currentDay) return;
 
@@ -145,7 +149,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _showSnackBar('Allowance day set to Day $picked');
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not update allowance day.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not update allowance day.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isSavingAllowanceDay = false);
@@ -163,7 +172,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       await ref.read(settingsProvider.notifier).setThemeMode(mode);
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not update theme.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not update theme.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isSavingTheme = false);
@@ -180,12 +194,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final refreshed = ref.read(currencyProvider(_displayCurrencyCode));
       if (!refreshed.isLoading && refreshed.hasError) {
         _showSnackBar(
-          _friendlyError(refreshed.error!, 'Could not refresh exchange rates.'),
+          AppException.friendlyMessage(
+            refreshed.error!,
+            fallback: 'Could not refresh exchange rates.',
+          ),
         );
       }
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not refresh exchange rates.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh exchange rates.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isRefreshingRates = false);
@@ -246,20 +268,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
       await container.read(expensesProvider.notifier).load();
 
-      // 2. Wipe currency cache (session memory + disk) and backups.
+      // 2. Wipe currency cache (session memory + disk).
       try {
         await container.read(currencyServiceProvider).clearCache();
       } on AppException catch (error) {
         if (error.code == AppErrorCode.storageWrite) rethrow;
       }
       await storage.clearCurrencyCache();
-      await storage.clearBackups();
 
       // 3. Reset filters and settings on disk; reloading settings triggers
       //    goRouterProvider's onboarding redirect guard automatically.
       container.invalidate(historyFilterProvider);
       await storage.saveSettings(AppSettings.initial());
       await container.read(settingsProvider.notifier).load();
+
+      // 4. Clear backups and any startup recovery/load warnings so no stale
+      //    recovery banner survives Clear Data + re-onboarding.
+      await container.read(initialLoadProvider.notifier).acknowledgeWarnings();
 
       if (!mounted) return;
       final router = GoRouter.maybeOf(context);
@@ -274,7 +299,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (messenger.mounted) {
         _presentSnackBar(
           messenger,
-          message: _friendlyError(error, 'Could not clear your data.'),
+          message: AppException.friendlyMessage(
+            error,
+            fallback: 'Could not clear your data.',
+          ),
           margin: snackMargin,
         );
       }
@@ -352,7 +380,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ? settingsAsync.value
         : null;
 
-    final colors = context.colors;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPadding = screenWidth < 360
         ? AppSpacing.md
@@ -371,47 +398,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: AtmosphericBackground(
-        child: SafeArea(
-          bottom: false,
-          child: Stack(
-            children: <Widget>[
-              _buildBody(
-                context: context,
-                isLoadingSettings: isLoadingSettings,
-                settingsError: settingsError,
-                settings: settings,
-                usdQuoteAsync: usdQuoteAsync,
-                horizontalPadding: horizontalPadding,
-                compactCardPadding: compactCardPadding,
-                navClearance: navClearance,
-                scrollBottomPadding: scrollBottomPadding,
+      body: SafeArea(
+        bottom: false,
+        child: Stack(
+          children: <Widget>[
+            _buildBody(
+              context: context,
+              isLoadingSettings: isLoadingSettings,
+              settingsError: settingsError,
+              settings: settings,
+              usdQuoteAsync: usdQuoteAsync,
+              horizontalPadding: horizontalPadding,
+              compactCardPadding: compactCardPadding,
+              navClearance: navClearance,
+              scrollBottomPadding: scrollBottomPadding,
+            ),
+            if (!keyboardOpen)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: BottomFadeScrim(height: navClearance + AppSpacing.md),
               ),
-              if (!keyboardOpen)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: navClearance + AppSpacing.md,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const <double>[0.0, 0.5, 1.0],
-                          colors: <Color>[
-                            colors.background.withValues(alpha: 0.0),
-                            colors.background.withValues(alpha: 0.85),
-                            colors.background,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -442,8 +451,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             child: const _SettingsHeader(),
           ),
           Expanded(
-            child: _ScrollableStateView(
+            child: ScrollableStateWrapper(
               bottomClearance: navClearance,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: const Padding(
                 padding: EdgeInsets.all(AppSpacing.xl),
                 child: LoadingView(message: 'Loading settings...'),
@@ -468,13 +478,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             child: const _SettingsHeader(),
           ),
           Expanded(
-            child: _ScrollableStateView(
+            child: ScrollableStateWrapper(
               bottomClearance: navClearance,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: ErrorView(
                 message: settingsError != null
-                    ? _friendlyError(
+                    ? AppException.friendlyMessage(
                         settingsError,
-                        'Could not load your settings.',
+                        fallback: 'Could not load your settings.',
                       )
                     : 'Could not load your settings.',
                 onRetry: _retrySettingsLoad,
@@ -570,34 +581,6 @@ class _SettingsHeader extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ScrollableStateView extends StatelessWidget {
-  const _ScrollableStateView({
-    required this.bottomClearance,
-    required this.child,
-  });
-
-  final double bottomClearance;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Padding(
-              padding: EdgeInsets.only(bottom: bottomClearance),
-              child: Center(child: child),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -897,170 +880,6 @@ class _AllowanceDayPill extends StatelessWidget {
   }
 }
 
-class _AllowanceDayPickerSheet extends StatelessWidget {
-  const _AllowanceDayPickerSheet({required this.selectedDay});
-
-  final int selectedDay;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final colorScheme = Theme.of(context).colorScheme;
-    final days = List<int>.generate(
-      AppSettings.maxAllowanceDay,
-      (index) => index + AppSettings.minAllowanceDay,
-    );
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppRadius.lg),
-        ),
-        child: BackdropFilter(
-          filter: AppGlass.backdropFilter(),
-          child: Container(
-            decoration: BoxDecoration(
-              color: colors.surface.withValues(alpha: 0.94),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(AppRadius.lg),
-              ),
-              border: Border(top: BorderSide(color: colors.glassBorder)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.pageMargin,
-                  AppSpacing.md,
-                  AppSpacing.pageMargin,
-                  AppSpacing.xl,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colors.track,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Text(
-                      'Choose allowance day',
-                      style: AppTypography.titleMd.copyWith(
-                        color: colors.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Pick any day from 1 to 28 so every month has a reset date.',
-                      style: AppTypography.bodySm.copyWith(
-                        color: colors.onSurfaceMuted,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    GridView.builder(
-                      padding: EdgeInsets.zero,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: days.length,
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 4,
-                            mainAxisSpacing: AppSpacing.sm,
-                            crossAxisSpacing: AppSpacing.sm,
-                            mainAxisExtent: 48,
-                          ),
-                      itemBuilder: (context, index) {
-                        final day = days[index];
-                        return _SheetDayTile(
-                          day: day,
-                          selected: day == selectedDay,
-                          primaryColor: colorScheme.primary,
-                          onPrimaryColor: colorScheme.onPrimary,
-                          onTap: () => Navigator.of(context).pop(day),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SheetDayTile extends StatelessWidget {
-  const _SheetDayTile({
-    required this.day,
-    required this.selected,
-    required this.primaryColor,
-    required this.onPrimaryColor,
-    required this.onTap,
-  });
-
-  final int day;
-  final bool selected;
-  final Color primaryColor;
-  final Color onPrimaryColor;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final borderRadius = BorderRadius.circular(AppRadius.base);
-    return Semantics(
-      button: true,
-      selected: selected,
-      excludeSemantics: true,
-      label: 'Day $day',
-      onTap: onTap,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Ink(
-          decoration: BoxDecoration(
-            color: selected ? primaryColor : colors.glass,
-            border: selected ? null : Border.all(color: colors.glassBorder),
-            borderRadius: borderRadius,
-          ),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: borderRadius,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    '$day',
-                    maxLines: 1,
-                    softWrap: false,
-                    style: AppTypography.tabular(AppTypography.labelLg)
-                        .copyWith(
-                          color: selected ? onPrimaryColor : colors.onSurface,
-                        ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _ThemeCard extends StatelessWidget {
   const _ThemeCard({
     required this.selectedMode,
@@ -1210,7 +1029,7 @@ class _CurrencyRatesCard extends StatelessWidget {
 
     final isBusy = isRefreshing || quoteAsync.isLoading;
     final hasError = !quoteAsync.isLoading && quoteAsync.hasError;
-    final quote = !hasError ? quoteAsync.value : null;
+    final quote = !quoteAsync.hasError ? quoteAsync.value : null;
 
     final Widget badge;
     if (isBusy) {
@@ -1291,7 +1110,7 @@ class _CurrencyRatesCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.md),
           if (quote != null) ...<Widget>[
             Text(
-              '1 USD = EGP ${_formatRate(quote.rate.rate)}',
+              '1 USD = EGP ${EgpFormatter.formatRate(quote.rate.rate)}',
               style: AppTypography.tabular(AppTypography.titleMd)
                   .copyWith(color: colors.onSurface),
             ),
@@ -1304,7 +1123,7 @@ class _CurrencyRatesCard extends StatelessWidget {
             ],
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Updated ${_formatRateTimestamp(quote.rate.timestamp)} · '
+              'Updated ${EgpFormatter.formatRateTimestamp(quote.rate.timestamp)} · '
               '${CurrencyService.attributionText}',
               style: AppTypography.labelSm.copyWith(
                 color: colors.onSurfaceMuted,
@@ -1312,9 +1131,9 @@ class _CurrencyRatesCard extends StatelessWidget {
             ),
           ] else if (hasError) ...<Widget>[
             Text(
-              _friendlyError(
+              AppException.friendlyMessage(
                 quoteAsync.error!,
-                'Live rates unavailable offline.',
+                fallback: 'Live rates unavailable offline.',
               ),
               style: AppTypography.bodySm.copyWith(color: colors.coralText),
             ),
@@ -1574,17 +1393,4 @@ String _formatEditableBudget(double amount) {
       .toStringAsFixed(2)
       .replaceFirst(RegExp(r'0+$'), '')
       .replaceFirst(RegExp(r'\.$'), '');
-}
-
-String _formatRate(double rate) {
-  if (!rate.isFinite || rate <= 0) return '—';
-  return rate.toStringAsFixed(2);
-}
-
-String _formatRateTimestamp(DateTime timestamp) =>
-    _rateTimestampFormat.format(timestamp.toLocal());
-
-String _friendlyError(Object error, String fallback) {
-  if (error is AppException) return error.userMessage;
-  return fallback;
 }

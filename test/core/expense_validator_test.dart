@@ -35,6 +35,7 @@ void main() {
       expect(ExpenseValidator.amount('12.50'), null);
       expect(ExpenseValidator.amount('0.5'), null);
       expect(ExpenseValidator.amount('١٢٠'), null); // Arabic-Indic digits
+      expect(ExpenseValidator.amount('١٢٥٫٥٠'), null); // Arabic decimal mark
     });
 
     test('required', () {
@@ -50,6 +51,7 @@ void main() {
 
     test('more than 2 decimals fails', () {
       expect(ExpenseValidator.amount('1.234'), 'Use at most 2 decimal places');
+      expect(ExpenseValidator.amount('١٫٢٣٤'), 'Use at most 2 decimal places');
       expect(ExpenseValidator.amount('12.5'), null);
     });
 
@@ -70,6 +72,7 @@ void main() {
       expect(ExpenseValidator.parseAmount('35'), 35);
       expect(ExpenseValidator.parseAmount('12.5'), 12.5);
       expect(ExpenseValidator.parseAmount('١٢٠'), 120);
+      expect(ExpenseValidator.parseAmount('١٢٥٫٧٥'), 125.75);
     });
 
     test('returns null for empty or invalid', () {
@@ -82,6 +85,8 @@ void main() {
   group('monthlyBudget', () {
     test('valid budget passes', () {
       expect(ExpenseValidator.monthlyBudget('500'), null);
+      expect(ExpenseValidator.monthlyBudget('2500.50'), null);
+      expect(ExpenseValidator.monthlyBudget('٢٥٠٠٫٥'), null);
     });
 
     test('required and positive', () {
@@ -91,6 +96,17 @@ void main() {
         'Enter a budget greater than 0',
       );
       expect(ExpenseValidator.monthlyBudget('abc'), 'Enter a valid budget');
+    });
+
+    test('more than 2 decimals fails', () {
+      expect(
+        ExpenseValidator.monthlyBudget('2500.555'),
+        'Use at most 2 decimal places',
+      );
+      expect(
+        ExpenseValidator.monthlyBudget('٢٥٠٠٫٥٥٥'),
+        'Use at most 2 decimal places',
+      );
     });
 
     test('too large fails', () {

@@ -8,18 +8,16 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/formatters/egp_formatter.dart';
 import '../../enums/category.dart';
-import '../../enums/wallet.dart';
 import '../../models/expense.dart';
 import '../../providers/expenses_provider.dart';
 import '../../router.dart';
 import '../../theme/theme.dart';
-import '../../widgets/atmospheric_background.dart';
 import '../../widgets/floating_nav_bar.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/pill_button.dart';
 import '../../widgets/state_widgets.dart';
+import '../shared/expense_ui_helpers.dart';
 
-final DateFormat _shortDateTimeFormat = DateFormat('MMM d, HH:mm', 'en_US');
 final DateFormat _fullDateTimeFormat = DateFormat(
   'EEE, MMM d, yyyy · HH:mm',
   'en_US',
@@ -142,7 +140,12 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
             SnackBar(
               behavior: SnackBarBehavior.floating,
               margin: snackMargin,
-              content: Text(_friendlyError(error, 'Could not delete expense.')),
+              content: Text(
+                AppException.friendlyMessage(
+                  error,
+                  fallback: 'Could not delete expense.',
+                ),
+              ),
             ),
           );
       }
@@ -163,7 +166,7 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
     final hasError = !expensesAsync.isLoading && expensesAsync.hasError;
 
     final Expense? expense = (!isLoading && !hasError)
-        ? _findExpense(
+        ? findExpenseById(
             expensesAsync.value ?? const <Expense>[],
             widget.expenseId,
           )
@@ -171,24 +174,24 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
 
     final Widget body;
     if (isLoading) {
-      body = const _ScrollableStateContainer(
+      body = const ScrollableStateWrapper(
         child: Padding(
           padding: EdgeInsets.all(AppSpacing.xl),
           child: LoadingView(message: 'Loading expense...'),
         ),
       );
     } else if (hasError) {
-      body = _ScrollableStateContainer(
+      body = ScrollableStateWrapper(
         child: ErrorView(
-          message: _friendlyError(
+          message: AppException.friendlyMessage(
             expensesAsync.error!,
-            'Could not load expense.',
+            fallback: 'Could not load expense.',
           ),
           onRetry: () => ref.invalidate(expensesProvider),
         ),
       );
     } else if (expense == null) {
-      body = _ScrollableStateContainer(
+      body = ScrollableStateWrapper(
         child: EmptyView(
           icon: Icons.receipt_long_outlined,
           title: 'Expense not found',
@@ -214,29 +217,27 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: AtmosphericBackground(
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  AppSpacing.md,
-                  horizontalPadding,
-                  AppSpacing.sm,
-                ),
-                child: _DetailsHeader(onBack: () => _safeBack(context)),
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                horizontalPadding,
+                AppSpacing.md,
+                horizontalPadding,
+                AppSpacing.sm,
               ),
-              Expanded(child: body),
-              if (expense != null)
-                _BottomActionBar(
-                  isDeleting: _isDeleting,
-                  onEdit: () => _openEdit(context, expense),
-                  onDelete: () => _confirmAndDelete(expense),
-                ),
-            ],
-          ),
+              child: _DetailsHeader(onBack: () => _safeBack(context)),
+            ),
+            Expanded(child: body),
+            if (expense != null)
+              _BottomActionBar(
+                isDeleting: _isDeleting,
+                onEdit: () => _openEdit(context, expense),
+                onDelete: () => _confirmAndDelete(expense),
+              ),
+          ],
         ),
       ),
     );
@@ -312,7 +313,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
     final colors = context.colors;
     final noteText = expense.note?.trim() ?? '';
     final hasNote = noteText.isNotEmpty;
-    final shortDateTime = _shortDateTimeFormat.format(expense.date.toLocal());
+    final shortDateTime = EgpFormatter.formatRateTimestamp(expense.date);
     final fullDateTime = _fullDateTimeFormat.format(expense.date.toLocal());
 
     return GlassCard(
@@ -374,7 +375,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
                   : MainAxisAlignment.start,
               children: <Widget>[
                 Icon(
-                  _walletIcon(expense.wallet),
+                  walletIcon(expense.wallet),
                   size: 18,
                   color: colors.onSurfaceMuted,
                 ),
@@ -443,7 +444,7 @@ class _ReceiptHeaderRow extends StatelessWidget {
       width: 44,
       height: 44,
       decoration: AppGlass.nested(colors: colors, radius: AppRadius.full),
-      child: Icon(_categoryIcon(category), size: 22, color: colors.onGlass),
+      child: Icon(categoryIcon(category), size: 22, color: colors.onGlass),
     );
 
     final titleColumn = Column(
@@ -536,9 +537,9 @@ class _ForeignSnapshotCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final rateText =
-        '1 ${expense.currencyCode} = EGP ${_formatRate(expense.exchangeRate)}';
-    final timestampText = _shortDateTimeFormat.format(
-      expense.exchangeRateTimestamp.toLocal(),
+        '1 ${expense.currencyCode} = EGP ${EgpFormatter.formatRate(expense.exchangeRate)}';
+    final timestampText = EgpFormatter.formatRateTimestamp(
+      expense.exchangeRateTimestamp,
     );
 
     return Container(
@@ -792,26 +793,6 @@ class _DeleteActionButton extends StatelessWidget {
   }
 }
 
-class _ScrollableStateContainer extends StatelessWidget {
-  const _ScrollableStateContainer({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Center(child: child),
-          ),
-        );
-      },
-    );
-  }
-}
-
 Future<void> _undoDelete({
   required ProviderContainer container,
   required ScaffoldMessengerState messenger,
@@ -828,49 +809,13 @@ Future<void> _undoDelete({
         SnackBar(
           behavior: SnackBarBehavior.floating,
           margin: margin,
-          content: Text(_friendlyError(error, 'Could not restore expense.')),
+          content: Text(
+            AppException.friendlyMessage(
+              error,
+              fallback: 'Could not restore expense.',
+            ),
+          ),
         ),
       );
   }
-}
-
-Expense? _findExpense(List<Expense> expenses, String rawId) {
-  for (final expense in expenses) {
-    if (expense.id == rawId) return expense;
-  }
-  try {
-    final decoded = Uri.decodeComponent(rawId);
-    if (decoded != rawId) {
-      for (final expense in expenses) {
-        if (expense.id == decoded) return expense;
-      }
-    }
-  } on ArgumentError {
-    // Ignore malformed percent-encoding and treat as not found.
-  }
-  return null;
-}
-
-String _formatRate(double rate) => rate.toStringAsFixed(2);
-
-IconData _categoryIcon(ExpenseCategory category) => switch (category) {
-  ExpenseCategory.food => Icons.restaurant_outlined,
-  ExpenseCategory.transport => Icons.directions_bus_outlined,
-  ExpenseCategory.phoneInternet => Icons.wifi_outlined,
-  ExpenseCategory.studyMaterials => Icons.menu_book_outlined,
-  ExpenseCategory.outings => Icons.local_activity_outlined,
-  ExpenseCategory.bills => Icons.receipt_outlined,
-  ExpenseCategory.health => Icons.medical_services_outlined,
-  ExpenseCategory.other => Icons.category_outlined,
-};
-
-IconData _walletIcon(Wallet wallet) => switch (wallet) {
-  Wallet.cash => Icons.payments_outlined,
-  Wallet.card => Icons.credit_card_outlined,
-  Wallet.mobileWallet => Icons.smartphone_rounded,
-};
-
-String _friendlyError(Object error, String fallback) {
-  if (error is AppException) return error.userMessage;
-  return fallback;
 }

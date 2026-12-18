@@ -139,3 +139,42 @@ class _ActiveIcon extends StatelessWidget {
     );
   }
 }
+
+/// Non-interactive bottom gradient scrim that smoothly fades scrolling content
+/// behind the floating navigation bar or bottom bar.
+class BottomFadeScrim extends StatelessWidget {
+  const BottomFadeScrim({
+    super.key,
+    required this.height,
+    this.midStop = 0.5,
+    this.midAlpha = 0.85,
+  });
+
+  final double height;
+  final double midStop;
+  final double midAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = context.colors.background;
+    return IgnorePointer(
+      child: SizedBox(
+        height: height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: <double>[0.0, midStop, 1.0],
+              colors: <Color>[
+                background.withValues(alpha: 0.0),
+                background.withValues(alpha: midAlpha),
+                background,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

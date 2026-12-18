@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/formatters/egp_formatter.dart';
 import '../../core/utils/date_cycle_utils.dart';
+import '../../core/utils/expense_id_generator.dart';
 import '../../core/validators/expense_validator.dart';
 import '../../enums/category.dart';
 import '../../enums/wallet.dart';
@@ -27,14 +28,13 @@ import '../../widgets/daily_limit_card.dart';
 import '../../widgets/expense_row.dart';
 import '../../widgets/floating_nav_bar.dart';
 import '../../widgets/glass_card.dart';
-import '../../widgets/state_widgets.dart';
 import '../../widgets/quick_add_field.dart';
+import '../../widgets/state_widgets.dart';
+import '../shared/expense_ui_helpers.dart';
 
 final DateFormat _headerDateFormat = DateFormat('EEE, MMM d', 'en_US');
 final DateFormat _allowanceDateFormat = DateFormat('MMM d', 'en_US');
 final DateFormat _timeFormat = DateFormat('HH:mm', 'en_US');
-
-int _quickAddSequence = 0;
 
 /// Main Home screen showing today's dynamic daily limit, allowance countdown,
 /// today's expenses, and quick-add expense bar.
@@ -56,7 +56,12 @@ class _HomePageState extends ConsumerState<HomePage> {
       await ref.read(initialLoadProvider.notifier).acknowledgeWarnings();
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not dismiss warnings.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not dismiss warnings.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isDismissingWarnings = false);
@@ -91,7 +96,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
 
     final expense = Expense.egp(
-      id: _nextExpenseId(now),
+      id: nextExpenseId(now),
       title: parsed.title,
       amount: parsed.amount,
       category: parsed.category,
@@ -109,7 +114,12 @@ class _HomePageState extends ConsumerState<HomePage> {
       return true;
     } catch (error) {
       if (!mounted) return false;
-      _showSnackBar(_friendlyError(error, 'Could not save expense.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not save expense.',
+        ),
+      );
       return false;
     }
   }
@@ -141,7 +151,12 @@ class _HomePageState extends ConsumerState<HomePage> {
       );
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(_friendlyError(error, 'Could not delete expense.'));
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not delete expense.',
+        ),
+      );
     } finally {
       _deletingIds.remove(expense.id);
     }
@@ -160,7 +175,10 @@ class _HomePageState extends ConsumerState<HomePage> {
       final margin = mounted ? _snackBarMargin(context) : fallbackMargin;
       _presentSnackBar(
         messenger,
-        message: _friendlyError(error, 'Could not restore expense.'),
+        message: AppException.friendlyMessage(
+          error,
+          fallback: 'Could not restore expense.',
+        ),
         margin: margin,
       );
     }
@@ -264,7 +282,6 @@ class _HomePageState extends ConsumerState<HomePage> {
       isOverBudget = false;
     }
 
-    final colors = context.colors;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPadding = screenWidth < 360
         ? AppSpacing.md
@@ -301,22 +318,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: bottomScrimHeight,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.45, 1.0],
-                        colors: <Color>[
-                          colors.background.withValues(alpha: 0.0),
-                          colors.background.withValues(alpha: 0.88),
-                          colors.background,
-                        ],
-                      ),
-                    ),
-                  ),
+                child: BottomFadeScrim(
+                  height: bottomScrimHeight,
+                  midStop: 0.45,
+                  midAlpha: 0.88,
                 ),
               ),
               Positioned(
@@ -365,10 +370,15 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
           ),
           Expanded(
-            child: _buildScrollableStateChild(
-              context,
-              ErrorView(
-                message: _friendlyError(error, 'Could not load your budget.'),
+            child: ScrollableStateWrapper(
+              bottomClearance:
+                  FloatingNavBar.reservedHeight +
+                  MediaQuery.paddingOf(context).bottom,
+              child: ErrorView(
+                message: AppException.friendlyMessage(
+                  error,
+                  fallback: 'Could not load your budget.',
+                ),
                 onRetry: _retryLoad,
               ),
             ),
@@ -399,9 +409,11 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
           ),
           Expanded(
-            child: _buildScrollableStateChild(
-              context,
-              const Padding(
+            child: ScrollableStateWrapper(
+              bottomClearance:
+                  FloatingNavBar.reservedHeight +
+                  MediaQuery.paddingOf(context).bottom,
+              child: const Padding(
                 padding: EdgeInsets.all(AppSpacing.xl),
                 child: LoadingView(message: 'Calculating your daily target...'),
               ),
@@ -511,7 +523,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             expense.amount,
                             expense.currencyCode,
                           ),
-                    icon: _categoryIcon(expense.category),
+                    icon: categoryIcon(expense.category),
                     onTap: () => context.push(
                       AppRoutes.expenseDetails.replaceFirst(
                         ':id',
@@ -526,24 +538,6 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
       ],
-    );
-  }
-
-  Widget _buildScrollableStateChild(BuildContext context, Widget child) {
-    final navClearance =
-        FloatingNavBar.reservedHeight + MediaQuery.paddingOf(context).bottom;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Padding(
-              padding: EdgeInsets.only(bottom: navClearance),
-              child: Center(child: child),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -935,17 +929,6 @@ String _expenseSubtitle(Expense expense) {
   return '${expense.category.label} · $timeText';
 }
 
-IconData _categoryIcon(ExpenseCategory category) => switch (category) {
-  ExpenseCategory.food => Icons.restaurant_outlined,
-  ExpenseCategory.transport => Icons.directions_bus_outlined,
-  ExpenseCategory.phoneInternet => Icons.wifi_outlined,
-  ExpenseCategory.studyMaterials => Icons.menu_book_outlined,
-  ExpenseCategory.outings => Icons.local_activity_outlined,
-  ExpenseCategory.bills => Icons.receipt_outlined,
-  ExpenseCategory.health => Icons.medical_services_outlined,
-  ExpenseCategory.other => Icons.category_outlined,
-};
-
 Object? _firstError(
   AsyncValue<dynamic> a,
   AsyncValue<dynamic> b,
@@ -955,14 +938,4 @@ Object? _firstError(
   if (!b.isLoading && b.hasError) return b.error;
   if (!c.isLoading && c.hasError) return c.error;
   return null;
-}
-
-String _friendlyError(Object error, String fallback) {
-  if (error is AppException) return error.userMessage;
-  return fallback;
-}
-
-String _nextExpenseId(DateTime now) {
-  _quickAddSequence++;
-  return 'exp_${now.microsecondsSinceEpoch}_$_quickAddSequence';
 }

@@ -3,7 +3,7 @@
          Debug/profile manifests already have it; release did not. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="hasseb"
+        android:label="Hasseb"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="false">
