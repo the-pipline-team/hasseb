@@ -1,177 +1,338 @@
-# Hasseb (حاسب)
+<div align="center">
 
-Hasseb is a Flutter project for Egyptian university students who budget around a monthly allowance. The planned app answers **“How much can I spend today?”** and keeps expense entry, history and budget calculations available offline.
+<img src="assets/icons/appicon.png" width="88" alt="Hasseb app icon" />
 
-## Current implementation and gaps
+# Hasseb · حاسب
 
-| Area | What is in the repository |
-|---|---|
-| App | The entry point displays “Hasseb - repository scaffold”. The other 50 Dart files under `lib/` contain only comments. Routing, expense storage and budget calculations still need implementation. |
-| Tests | One widget test checks the scaffold text. The other six test files, including the integration test, assert `true`. Offline saving, restart and budget totals still need behavioral tests. |
-| Day 1 decisions | P1 and P5 need a decision on the Need/Want field. P2 needs to verify the currency codes, rate direction and timestamp from a real API response before P5 offers foreign currencies. |
-| Submission | The checkout has no registered project image, demo screenshots or release APK. P3 owns the in-app image and P6 coordinates screenshots and release verification. |
+**Offline-First Daily-Limit Expense Tracker for Egyptian University Students**
 
-## Six-person team responsibilities
+![Flutter](https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white)
+![Dart](https://img.shields.io/badge/Dart-3.14-0175C2?logo=dart&logoColor=white)
+![Riverpod](https://img.shields.io/badge/Riverpod-3.5-00A8E8)
+![GoRouter](https://img.shields.io/badge/GoRouter-18.2-4CAF50)
+![Dio](https://img.shields.io/badge/Dio-5.11-FF7043)
+![Tests](https://img.shields.io/badge/Tests-559%20Passing-2E7D32)
+![Analyze](https://img.shields.io/badge/Analyze-0%20Issues-2E7D32)
 
-| Member | Responsibility | First handoff |
-|---|---|---|
-| P1 | Models, storage, startup and expense/settings providers | Give P3, P4 and P5 a common save/load API. Verify that a saved expense keeps its ID after restart. |
-| P2 | Budget math, Quick Add parser, history filters, statistics and currency lookup | Give P4 and P6 a fixed-date calculation with expected totals, and P5 a verified timestamped quote. |
-| P3 | Theme, shared widgets, routing and app entry | Connect onboarding, Home and expense entry. Give P5 the shared expense-row callback. |
-| P4 | Onboarding, Home and Quick Add | Save a valid budget and show the updated available amount immediately after an expense is added. |
-| P5 | Expense form, Details, History, edit/delete and Undo | Save an EGP expense offline and open it from History by ID. |
-| P6 | Statistics, Settings, integration tests and release QA | Prepare the offline restart test, then check the integrated app on a device and record the results. |
+[![Download Latest APK](https://img.shields.io/badge/Download-Latest%20Release%20APK-111827?style=for-the-badge&logo=android&logoColor=3DDC84)](https://github.com/the-pipline-team/hasseb/releases/latest)
 
-P1 owns the shared exception contract. P4 owns the Home-specific widgets and P5 owns the month selector. P3 owns the remaining shared widgets. Use the existing task IDs when opening issues. [Detailed assignments and acceptance criteria](TASKS.md#six-member-handoff) · [Task issue form](.github/ISSUE_TEMPLATE/task.yml) · [Pull request template](.github/PULL_REQUEST_TEMPLATE.md)
+</div>
 
-## First offline demo · Day 2 target
+---
 
-1. Start offline with empty storage and the test date set to **1 March 2028**. Complete onboarding with a monthly budget of **EGP 3,100** and allowance day **1**.
-2. Open Home. The 31-day cycle gives a daily target of **EGP 100**.
-3. Save **Lunch** for **EGP 35**. Home should show **EGP 65** available, and History should contain one Lunch entry.
-4. Close and reopen the app while offline. It should open directly to Home with the same budget, available amount and single expense.
+## App Idea & Problem Solved
 
-The full walkthrough also covers a cross-month edit, Undo and cached exchange rates. [Shared offline acceptance scenario](TASKS.md#shared-offline-acceptance-scenario)
+Egyptian university students typically receive a fixed **monthly allowance** on a specific day of the month (e.g., the 1st, 15th, or 28th), yet traditional expense trackers only report what was spent after the money is already gone. **Hasseb (حاسب)** flips budgeting from retrospective logging into a real-time daily spending signal.
 
-## Problem statement
+Given a monthly allowance and a custom allowance reset day (`1–28`), Hasseb dynamically computes a single actionable number every morning—and updates it immediately after every purchase:
 
-Students commonly receive a monthly allowance but need a clear, practical answer for the current day. Hasseb converts a monthly budget into an allowance cycle, shows spending remaining today, and keeps core tracking usable without internet access.
+```text
+dailyTarget    = remainingCycleBudgetBeforeToday / daysLeftInCycle
+availableToday = dailyTarget - spentToday
+```
 
-## Product goals
+- **Exact Integer-Piastre Financial Engine:** All budget math runs in integer piastres (`1 EGP = 100 piastres`) to guarantee zero floating-point rounding drift across cycles, edits, and deletions.
+- **100% Offline-First:** Zero accounts, zero cloud lock-in, and instant local startup via per-month `SharedPreferences` JSON partitions backed by a crash-safe `pending_write` journal.
+- **Bilingual Quick-Add Parser (`EN / AR / Franco`):** Students log everyday purchases directly from Home in one line (e.g., `Koshary 45`, `كشري 45`, `metro 15`) with automatic title, amount, and category inference.
+- **Immutable Foreign-Currency Snapshots:** Logging online subscriptions or purchases in `USD`, `EUR`, `SAR`, `AED`, or `GBP` fetches a live EGP rate via `Dio` and **locks the converted EGP amount, rate, and timestamp** into the expense record so historical budgets never shift when exchange rates fluctuate later.
 
-- Make today's safe spending amount immediately understandable.
-- Track expenses accurately across days and allowance cycles.
-- Keep historical expense values stable when exchange rates change.
-- Work offline for expense entry, history, budgets, statistics, and settings.
-- Provide a polished, maintainable MVP within five development days.
+> **Release APK (`v1.0.0+1`):** Download the signed Android release build directly from [GitHub Releases](https://github.com/the-pipline-team/hasseb/releases/latest).
 
-## Target audience
+---
 
-Egyptian university students aged approximately 18–23 who live on a monthly allowance or regular small income and spend on food, transport, phone/internet, study materials, outings, bills, and health.
+## Screenshots Showcase
 
-## Planned user lifecycle
+### Core User Flow (Light Mode — English)
 
-1. First launch shows onboarding.
-2. The user enters a monthly budget and allowance day (1–28).
-3. Home calculates the allowance cycle and shows available spending for today.
-4. The user adds an expense manually or through Quick Add.
-5. The expense is saved locally and appears immediately in Home and History.
-6. The user searches, filters, edits, deletes, or restores an expense.
-7. Statistics summarize the selected calendar month by category.
-8. Settings updates the budget, allowance day, theme, and optional currency display.
-9. Data remains available offline.
-10. For a foreign-currency expense, the app takes a rate snapshot at save time.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/01_onboarding_light_en.png" width="230" alt="Onboarding light English" /><br />
+      <sub><b>1. Onboarding</b><br />Set monthly allowance & cycle day</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/02_day_picker_sheet_light_en.png" width="230" alt="Allowance day picker sheet" /><br />
+      <sub><b>2. Allowance Day Picker</b><br />Custom reset day sheet (1–28)</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/03_home_tight_budget_light_en.png" width="230" alt="Home tight budget state" /><br />
+      <sub><b>3. Home — Tight Budget</b><br />Live daily limit, cycle bar & Quick-Add</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/04_home_over_budget_light_en.png" width="230" alt="Home over budget state" /><br />
+      <sub><b>4. Home — Over Budget</b><br />Negative daily balance & foreign row</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/05_add_expense_foreign_light_en.png" width="230" alt="Add expense live USD conversion" /><br />
+      <sub><b>5. Add Expense (Live USD)</b><br />Real-time USD → EGP rate conversion</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/06_expense_details_light_en.png" width="230" alt="Expense details EGP" /><br />
+      <sub><b>6. Expense Details</b><br />Hero icon, wallet, date, Edit & Delete</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/07_history_light_en.png" width="230" alt="History light English" /><br />
+      <sub><b>7. History</b><br />Month switcher, search & category pills</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/08_settings_light_en.png" width="230" alt="Settings light English" /><br />
+      <sub><b>8. Settings</b><br />Budget, theme, language & live rates</sub>
+    </td>
+    <td align="center" width="33%"></td>
+  </tr>
+</table>
 
-## Daily and monthly budget management
+### Arabic RTL Localization (Light Mode)
 
-- Daily spending control and monthly budget management are equally important MVP goals.
-- Home answers today's safe spending question; Settings and budget cycles control the larger monthly allowance.
-- Monthly budget and allowance day define the budget cycle.
-- The allowance cycle runs from one allowance day to the next.
-- History and Statistics use calendar months.
-- Home calculates today's spent amount, remaining cycle budget, days left, and available spending now.
-- All spending calculations use stored EGP amounts.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/09_home_light_ar_rtl.png" width="230" alt="Home Arabic RTL light" /><br />
+      <sub><b>9. Home (Arabic RTL)</b><br />Mirrored layout & BiDi-safe EGP amounts</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/10_expense_details_foreign_light_ar_rtl.png" width="230" alt="Expense details locked foreign rate Arabic RTL" /><br />
+      <sub><b>10. Locked Rate Snapshot (AR)</b><br />Immutable USD → EGP rate & timestamp</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/11_history_light_ar_rtl.png" width="230" alt="History Arabic RTL light" /><br />
+      <sub><b>11. History (Arabic RTL)</b><br />Localized dates, filters & dual currencies</sub>
+    </td>
+  </tr>
+</table>
 
-## MVP scope decision: Need/Want
+### Dark Mode (English & Arabic RTL)
 
-The proposed Expense model lists `isNeed`, but the team has not approved whether Need/Want belongs in the five-day MVP. It remains pending: either retain the field and form selector or defer both to stretch scope. No separate expense type or duplicate Need/Want model may be added before the Day 1 decision.
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/12_onboarding_dark_en.png" width="230" alt="Onboarding dark English" /><br />
+      <sub><b>12. Onboarding (Dark EN)</b><br />Frosted-glass cards & instant AR toggle</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/13_onboarding_dark_ar_rtl.png" width="230" alt="Onboarding dark Arabic RTL" /><br />
+      <sub><b>13. Onboarding (Dark AR)</b><br />Full RTL setup with day chips</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/14_home_dark_ar_rtl.png" width="230" alt="Home dark Arabic RTL" /><br />
+      <sub><b>14. Home (Dark AR)</b><br />Daily limit card & atmospheric gradient</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/15_home_quick_add_dark_ar_rtl.png" width="230" alt="Home Quick-Add active dark Arabic" /><br />
+      <sub><b>15. Quick-Add Active (Dark AR)</b><br />Keyboard open with auto-hidden nav bar</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/16_add_expense_dark_ar_rtl.png" width="230" alt="Add expense dark Arabic top" /><br />
+      <sub><b>16. Add Expense — Amount</b><br />Currency picker, title & category grid</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/17_add_expense_details_dark_ar_rtl.png" width="230" alt="Add expense dark Arabic lower fields" /><br />
+      <sub><b>17. Add Expense — Wallet & Date</b><br />Wallet pills, date presets & note input</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/18_history_dark_ar_rtl.png" width="230" alt="History dark Arabic RTL" /><br />
+      <sub><b>18. History (Dark AR)</b><br />Grouped daily totals & delete actions</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/19_settings_dark_ar_rtl.png" width="230" alt="Settings dark Arabic RTL" /><br />
+      <sub><b>19. Settings (Dark AR)</b><br />Cached rate status, theme & locale</sub>
+    </td>
+    <td align="center" width="33%"></td>
+  </tr>
+</table>
 
-## Planned application features
+---
 
-- Onboarding and route guard
-- Home daily-limit card and allowance countdown
-- Quick Add
-- Expense add/edit/delete, Expense Details, and 3-second Undo
-- History search, category/month filters, grouping, and pagination
-- Statistics by category
-- Monthly budget and allowance settings
-- Light, dark, and system themes
-- Offline-first local persistence
-- Optional live currency-rate lookup with timestamped cache fallback
+## 6-Screen Inventory & Navigation
 
-## Planned screens and routes
+Routing is managed declaratively by `goRouterProvider` (`lib/router.dart`) with a reactive `_RouterRefreshBridge` watching `initialLoadProvider` and `settingsProvider.isOnboarded`. The 3 primary tabs share a `ShellRoute` with a persistent frosted-glass `FloatingNavBar` (automatically hidden whenever the soft keyboard opens), while onboarding and expense flows run as focused top-level routes. Unknown routes render a localized `EmptyView` fallback with a one-tap return to Home.
 
-| Screen | Route | Purpose |
-|---|---|---|
-| Onboarding | `/onboarding` | Set budget and allowance day |
-| Home | `/` | Daily limit, countdown, Quick Add, today's expenses |
-| History | `/history` | Search, filter, edit, delete, and Undo |
-| Statistics | `/stats` | Calendar-month category totals and insight |
-| Settings | `/settings` | Budget, allowance day, theme, currency status |
-| Add/Edit expense | `/expenses/add`, `/expenses/:id/edit` | Create or update an expense |
-| Expense details | `/expenses/:id` | Show original currency, EGP conversion, applied rate and timestamp |
+| # | Screen | Route Path(s) | Navigation Scope | Key Capabilities |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | **Onboarding** | `/onboarding` | Top-level (guarded) | First-launch monthly allowance, allowance day (`1–28` chips + bottom sheet), offline-first notice, instant `EN / AR` switcher. |
+| 2 | **Home** | `/` | `ShellRoute` (Tab 0) | Real-time daily limit hero card, budget status pill, cycle progress bar, allowance countdown, today's expenses, bilingual Quick-Add bar, pull-to-refresh. |
+| 3 | **History** | `/history` | `ShellRoute` (Tab 1) | Calendar month navigator, debounced search, category filter chips, day-grouped ledger, pagination (`loadMore`), delete with Undo, pull-to-refresh. |
+| 4 | **Settings** | `/settings` | `ShellRoute` (Tab 2) | Update monthly budget & allowance day, `Light / Dark / System` theme switcher, `English / العربية` toggle, live/cached exchange rate monitor & manual refresh, clear all data. |
+| 5 | **Add / Edit Expense** | `/expenses/add`<br>`/expenses/:id/edit` | Top-level | EGP & foreign currencies (`USD, EUR, SAR, AED, GBP`), live rate preview + immutable snapshot lock on save, 8 categories, 3 wallets, date presets & picker, notes. |
+| 6 | **Expense Details** | `/expenses/:id` | Top-level | Full receipt view with `Hero` category icon transition, locked foreign-rate breakdown card (rate + timestamp + badge), wallet/date metadata, Edit & Delete with Undo. |
 
-## Multi-currency expense management
+---
 
-The approved MVP includes EGP. The exact additional currencies and the real API response support must be locked on Day 1; README and tasks will not promise currencies until P2 verifies the API. Foreign-currency expenses use the exchange rate available when the user records/saves the expense.
+## State Flow & Architecture
 
-Every saved expense permanently stores:
+Hasseb follows a strict **unidirectional Riverpod 3 architecture**: pages never touch `SharedPreferences` or `Dio` directly, services encapsulate persistence and network hardening, serialized notifiers guarantee disk-as-truth consistency, and derived providers compute all financial and filtering projections reactively.
 
-- ID and title
-- Original amount and currency code
-- Applied EGP-per-unit exchange rate
-- Stored converted EGP amount
-- Exchange-rate timestamp
-- Category and wallet
-- Date and optional note
-- Need/Want value only if the Day 1 MVP decision includes `isNeed`
+```mermaid
+flowchart TB
+    subgraph DataSources["1. External Data Sources"]
+        SP["SharedPreferences — Per-Month JSON Partitions & pending_write Journal"]
+        API["ExchangeRate-API (Dio HTTPS-Only) — open.er-api.com/v6/latest/EGP"]
+    end
 
-EGP expenses use `exchangeRate = 1`. Historical expenses never recalculate when rates change. Offline conversion uses only an actual cached rate together with its timestamp. The app never invents or estimates a rate.
+    subgraph Services["2. Service Layer"]
+        SS["StorageService — Atomic Multi-Month Writes, Backups & Platform Resync"]
+        CS["CurrencyService (N1-N7) — 24h Cache, Dedup, Bounds & Offline Fallback"]
+    end
 
-All financial totals, budgets, filters, and statistics use `amountInEgp`.
+    subgraph CoreNotifiers["3. Core Riverpod 3 Notifiers (Serialized via SerialQueue)"]
+        STR["storageProvider"]
+        INIT["initialLoadProvider"]
+        SET["settingsProvider"]
+        EXP["expensesProvider"]
+        TOD["todayProvider (Midnight Timer + Resume Refresh)"]
+        CUR["currencyProvider(code) (autoDispose.family + Generation Token)"]
+    end
 
-## Offline-first functionality
+    subgraph Derived["4. Derived Reactive Providers"]
+        THM["themeProvider"]
+        LOC["localeProvider"]
+        DL["dailyLimitProvider & cycleSpentProvider"]
+        TDY["todayExpensesProvider"]
+        DYS["daysLeftProvider"]
+        HF["historyFilterProvider"]
+        HM["historyMonthProvider & filteredExpensesProvider"]
+    end
 
-Settings and expenses are stored on the device. The app starts and supports core workflows without network access. Currency lookup is optional and must never block app startup or unrelated core features. Ordinary EGP expenses remain available offline. A foreign-currency expense cannot be finalized without a valid live or timestamped cached rate. Cached rates are real snapshots, never invented values.
+    subgraph Presentation["5. Routing & Presentation Layer"]
+        GR["GoRouter — Onboarding Guard, ShellRoute & FloatingNavBar"]
+        PG["6 Pages — Onboarding, Home, History, Settings, Add/Edit, Details"]
+        WD["Presentational Widgets (lib/widgets/) — 100% Pure UI Components"]
+    end
 
-## Exchange-rate snapshot rule
+    SP <--> SS
+    API --> CS
+    SS <--> CS
 
-At save time, the app selects the current available rate and snapshots it into the expense. Editing a title or note preserves the conversion snapshot. Changing currency or original amount requires an explicit new conversion. Historical EGP amounts never recalculate when the exchange rate later changes. Purchase date and exchange-rate timestamp are separate values.
+    SS --> STR
+    STR --> INIT
+    STR --> SET
+    STR --> EXP
+    SET --> INIT
+    EXP --> INIT
+    CS --> CUR
 
-## Technology stack
+    SET --> THM
+    SET --> LOC
+    SET --> DL
+    SET --> DYS
+    EXP --> DL
+    EXP --> TDY
+    EXP --> HM
+    TOD --> DL
+    TOD --> TDY
+    TOD --> DYS
+    HF --> HM
 
-The versions below come from `pubspec.yaml`:
+    INIT --> GR
+    SET --> GR
+    THM --> PG
+    LOC --> PG
+    GR --> PG
+    DL --> PG
+    TDY --> PG
+    DYS --> PG
+    HM --> PG
+    CUR --> PG
+    PG --> WD
+    PG -. "add / edit / delete / undo" .-> EXP
+    PG -. "update settings" .-> SET
+    PG -. "quoteForSave / retry" .-> CUR
+```
 
-- Flutter SDK and Dart `^3.14.2`
-- `flutter_riverpod ^3.5.0`
-- `go_router ^18.2.0`
-- `dio ^5.11.1`
-- `shared_preferences ^2.5.6`
-- `intl ^0.20.3`
-- `flutter_slidable ^5.2.0`
-- `material_ui ^1.1.0`
-- `cupertino_icons ^1.0.8`
-- `flutter_lints ^6.0.0`
+### Key Reactive Flows
 
-## Project architecture
+1. **Cold Startup & Onboarding Redirect**
+   - `HassebApp` (`lib/app.dart`) gates startup on `initialLoadProvider`, rendering `LoadingView` while `storageProvider` opens `SharedPreferences`, replays any interrupted `pending_write` journal, and loads `settingsProvider` and `expensesProvider` in parallel.
+   - If storage fails to open or read, `ErrorView` surfaces a safe localized message with a manual `retry()` (no blind retry loops).
+   - Once `initialLoadProvider` resolves, `goRouterProvider` evaluates `_guardRedirect`: users with `isOnboarded == false` are routed to `/onboarding`; once onboarding saves settings, `_RouterRefreshBridge` triggers an immediate redirect to `/`. On app foreground resume (`WidgetsBindingObserver`), `todayProvider.notifier.refresh()` updates the calendar date if midnight passed while sleeping.
+
+2. **Add / Edit Expense + Locked Foreign Snapshot + Cross-Tab Undo**
+   - Submitting a form or Quick-Add input validates data via `ExpenseValidator` and dispatches to `expensesProvider`, whose `SerialQueue` serializes every read-modify-write so disk remains the single source of truth.
+   - For foreign-currency expenses (`USD, EUR, SAR, AED, GBP`), `AddEditExpensePage` calls `currencyProvider(code).notifier.quoteForSave()` at save time to lock `amountEgp`, `originalAmount`, `originalCurrency`, `exchangeRateUsed`, and `rateTimestamp` immutably onto the `Expense` (preserving the original snapshot on title/note-only edits).
+   - Moving an expense across months writes both affected month partitions atomically through the `pending_write` journal. Deleting any expense from Home, History, or Details returns the removed `Expense` record for a timed **Undo** snackbar backed by `expensesProvider.notifier.undo(deleted)`, restoring the exact ID and data cleanly even across tabs.
+
+3. **Live Exchange Rate Refresh with Offline Fallback**
+   - `CurrencyService` enforces controls **N1–N7**: cache-recheck after network completion (N1), single shared in-flight request deduplication (N2), strict date/clock-skew validation (N3), `1–1,000 EGP` plausibility bounds (N4), pinned HTTPS-only endpoint with no redirects, status `200`-only, and controlled JSON decoding (N5), sanitized error reporting without leaking raw payloads (N6), and mandatory API attribution + explicit live/cached status separation (N7).
+   - `currencyProvider(code)` uses `AsyncNotifierProvider.autoDispose.family` with an incrementing `_generation` token so slow responses can never overwrite newer lookups, plus a 15-minute preview freshness timer. When offline or on network failure, `CurrencyService` falls back seamlessly to the latest valid cached quote with its real timestamp—or throws `AppErrorCode.rateUnavailable` without ever fabricating a rate.
+
+---
+
+## Packages Used
+
+App version: **`1.0.0+1`** · Dart SDK constraint: **`^3.14.2`** (exact constraints from [`pubspec.yaml`](pubspec.yaml)).
+
+### Runtime Dependencies
+
+| Package | Version | Architectural Role |
+| :--- | :--- | :--- |
+| `material_ui` | `^1.1.0` | Split Material UI package (`package:material_ui/material_ui.dart`) used across the entire app with **zero** `package:flutter/material.dart` imports. |
+| `flutter_riverpod` | `^3.5.0` | Unidirectional state management using Riverpod 3 `Notifier` / `AsyncNotifier`, `autoDispose.family`, and derived reactive providers. |
+| `go_router` | `^18.2.0` | Declarative routing with `ShellRoute` tab shell, path parameters (`/expenses/:id`), reactive onboarding redirect guard, and 404 fallback. |
+| `dio` | `^5.11.1` | Hardened HTTPS client for `https://open.er-api.com/v6/latest/EGP` with strict timeouts, disabled redirects, and injectable `HttpClientAdapter` for testing. |
+| `shared_preferences` | `^2.5.6` | Local offline-first persistence storing settings, per-month expense JSON partitions, cached rates, and the crash-recovery journal. |
+| `intl` | `^0.20.3` | Locale-aware number/currency formatting and Egyptian Arabic / English date helpers. |
+
+### Dev Dependencies
+
+| Package | Version | Architectural Role |
+| :--- | :--- | :--- |
+| `flutter_test` | `sdk: flutter` | Unit, widget, provider, and full-flow integration test runner. |
+| `shared_preferences_platform_interface` | `2.4.2` | Drives the real `SharedPreferences` implementation over fault-injecting platform stores to verify write-failure resync and recovery. |
+| `flutter_lints` | `^6.0.0` | Strict static analysis rules enforced at `0` analyzer issues. |
+
+---
+
+## Engineering Highlights & 7 Bonus Features Implemented
+
+1. **Full Bilingual Localization (`English` / `العربية`) + Complete RTL**
+   - Persisted `AppLocale` preference with an instant language switcher in both `Settings` and `Onboarding`, pure-Dart Egyptian Arabic date formatting (`الأحد، 20 ديسمبر`), and BiDi-safe monetary/exchange-rate rendering (`-416.45 ج.م`, `1 USD = EGP 54.14`).
+2. **Dark / Light / System Theme Switching**
+   - Custom `AppColors` `ThemeExtension`, frosted-glass surface tokens (`AppGlass`), and atmospheric gradient backdrops (`AtmosphericBackground`) with **zero** hardcoded visual colors outside `lib/theme/`.
+3. **Hero & Implicit Animations**
+   - `Hero` category icon transitions into `ExpenseDetailsPage`, `AnimatedSwitcher` transitions on the daily-limit hero amount and budget status pill, animated cycle progress bar, and animated `FloatingNavBar` active pill.
+4. **Pull-to-Refresh Across Primary Screens**
+   - `RefreshIndicator` wired across **Home**, **History**, and **Settings** (triggering storage re-sync and live `Dio` exchange-rate refresh).
+5. **Custom Bundled Typography (`Inter`)**
+   - Bundled `Inter` weights (`400 Regular`, `500 Medium`, `600 SemiBold`) configured with `FontFeature.tabularFigures()` for rock-steady financial alignment, plus `assets/fonts/OFL.txt` license registration.
+6. **Comprehensive Automated Test Suite (559 Passing Tests)**
+   - Extensive unit, widget, provider, storage corruption & journal recovery, midnight rollover, bilingual Quick-Add parser, and `Dio` security (N1–N7) test coverage.
+7. **Clean Layered Architecture & Strict Code Quality**
+   - **61/61** reachable `lib/` files with **0 dead code**, **100% presentational isolation** in `lib/widgets/`, integer-piastre financial engine, `flutter analyze` **0 issues**, and `dart format` **100% compliant**.
+
+---
+
+## Project Structure (`lib/`)
 
 ```text
 lib/
-  app.dart                 # application root
-  main.dart                # Flutter entry point
-  router.dart              # routes and navigation
-  core/                    # constants, errors, formatters, utilities, validators
-  enums/                   # category, wallet, expense type
-  models/                  # data contracts and JSON mapping
-  logic/                   # pure calculation and parser logic
-  providers/               # Riverpod state and derived state
-  services/                # local storage and network services
-  pages/                   # onboarding and application screens
-  theme/                   # semantic design tokens and ThemeData
-  widgets/                 # reusable UI components
-test/                      # unit, provider, service, and widget tests
-integration_test/          # end-to-end smoke coverage
+├── main.dart                  # App entry point, OFL license registration, ProviderScope root
+├── app.dart                   # HassebApp: startup gate, lifecycle resume date refresh, MaterialApp.router
+├── router.dart                # GoRouter routes, ShellRoute + FloatingNavBar, reactive onboarding guard
+├── core/                      # Constants, typed AppException, EGP formatter, date cycle & validators
+├── enums/                     # ExpenseCategory (8 categories) & Wallet (Cash, Bank Card, Mobile Wallet)
+├── l10n/                      # AppStrings bilingual EN/AR localization dictionary & formatters
+├── logic/                     # Pure financial engine (daily_limit), history_filter, bilingual quick_add_parser
+├── models/                    # Immutable AppSettings, Expense (with locked FX snapshot), CurrencyRate
+├── pages/                     # 6 feature screens (onboarding, home, history, settings, add_edit, details) + shared helpers
+├── providers/                 # Riverpod 3 core notifiers, SerialQueue, midnight todayProvider & derived selectors
+├── services/                  # StorageService (partitioned JSON + journal) & CurrencyService (Dio N1–N7)
+├── theme/                     # AppColors ThemeExtension, AppGlass, AppGradients, AppTypography, AppTheme
+└── widgets/                   # 100% presentational reusable UI components (cards, nav bar, sheets, state views)
 ```
 
-Pure calculations and parsers must remain independent of Flutter. Widgets read state with `ref.watch`; callbacks and actions use `ref.read` or the approved Riverpod 3 equivalent.
+---
 
-## Prerequisites
+## Getting Started, Verification & Release Build
 
-- Flutter 3.50.2 or a compatible stable SDK
-- Dart 3.14.2 or a compatible SDK allowed by `pubspec.yaml`
-- Android/iOS/desktop tooling for the target device
-
-## Installation
+### 1. Clone & Install Dependencies
 
 ```bash
 git clone https://github.com/the-pipline-team/hasseb.git
@@ -179,46 +340,42 @@ cd hasseb
 flutter pub get
 ```
 
-## Run
+### 2. Run Locally
 
 ```bash
 flutter run
 ```
 
-## Five-day development roadmap
+### 3. Static Analysis, Formatting & Automated Tests
 
-| Day | Outcome |
-|---|---|
-| 1 | Lock contracts, implement foundations, themes, models/storage scaffolds, and sample screens |
-| 2 | Complete core providers and connect the main real-data flows |
-| 3 | Complete Home, Quick Add, History, Statistics, currency, and primary user journeys |
-| 4 | Themes, states, validation, edge cases, offline behavior, and regression tests |
-| 5 | Device QA, bug fixes, analyzer/tests/build verification, and demo rehearsal |
+```bash
+flutter analyze
+dart format --output=none --set-exit-if-changed lib test
+flutter test
+```
 
-## Submission requirements
+### 4. Build Release APK
 
-- Main stays protected and receives changes through reviewed pull requests.
-- Core MVP is complete and works offline.
-- Foreign-currency expenses preserve original and converted values permanently.
-- Every task has an owner, acceptance criteria, and passing applicable tests.
-- `flutter analyze` is clean or blockers are documented.
-- `flutter test` passes or failures are documented exactly.
-- An Android or agreed target build runs successfully or the exact blocker is documented.
-- A working 3-minute demo covers onboarding, add expense, Home, History, Statistics, settings, and offline behavior.
+```bash
+flutter build apk --release
+```
 
-## Professor submission checklist
+### Attribution
 
-- Build at least 3–4 screens with a responsive layout.
-- Use `go_router`, route parameters/data passing, and a redirect route guard.
-- Use `Row`, `Column`, `Stack`, `ListView.builder`, and `GridView` where appropriate.
-- Use `Form`, `TextFormField`, `GlobalKey<FormState>`, and visible validation.
-- Use Dio to call a real API and map JSON into a typed model.
-- Keep API services separate from UI and provide loading/error/empty/retry states.
-- Persist local data with SharedPreferences and verify it survives restart.
-- Implement `ThemeData` and an accessible light/dark theme.
-- Register and display at least one project image with `Image.asset`.
-- Follow reusable-code, naming, `const`, `super.key`, and controller-disposal conventions.
-- Publish the source publicly and include README documentation, screenshots, and a release APK.
-- Riverpod is strongly recommended, but it is not an official mandatory course technology.
+Exchange rates are powered by [Rates By Exchange Rate API](https://www.exchangerate-api.com).
 
-The authoritative implementation plan is [TASKS.md](TASKS.md). README and TASKS are the only official project documentation entry points.
+---
+
+## Team & Supervision
+
+- **Team:** **The Pipeline Team** — Faculty of Artificial Intelligence, 3rd Year (General)
+- **Supervised by:** Eng. Atef Mousa
+
+| Member Name | Student ID |
+| :--- | :---: |
+| Mostafa Karam Abdelhady | `372` |
+| Youssef Mohamed El-Sayed Mohamed | `438` |
+| Jasser Mohamed Abdelmoaty | `96` |
+| Nader El-Sayed Mohamed | `392` |
+| Sama Mohamed Helmy | `162` |
+| Mariam Emad Tawfik | `363` |
