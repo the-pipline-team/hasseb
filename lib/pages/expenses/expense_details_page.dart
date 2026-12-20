@@ -324,6 +324,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _ReceiptHeaderRow(
+            iconHeroTag: 'expense-icon-${expense.id}',
             category: expense.category,
             title: expense.title,
             shortDateTime: shortDateTime,
@@ -426,11 +427,13 @@ class _ExpenseReceiptCard extends StatelessWidget {
 
 class _ReceiptHeaderRow extends StatelessWidget {
   const _ReceiptHeaderRow({
+    required this.iconHeroTag,
     required this.category,
     required this.title,
     required this.shortDateTime,
   });
 
+  final Object iconHeroTag;
   final ExpenseCategory category;
   final String title;
   final String shortDateTime;
@@ -440,11 +443,17 @@ class _ReceiptHeaderRow extends StatelessWidget {
     final colors = context.colors;
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
 
-    final iconBadge = Container(
-      width: 44,
-      height: 44,
-      decoration: AppGlass.nested(colors: colors, radius: AppRadius.full),
-      child: Icon(categoryIcon(category), size: 22, color: colors.onGlass),
+    final iconBadge = Hero(
+      tag: iconHeroTag,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: AppGlass.nested(colors: colors, radius: AppRadius.full),
+          child: Icon(categoryIcon(category), size: 22, color: colors.onGlass),
+        ),
+      ),
     );
 
     final titleColumn = Column(

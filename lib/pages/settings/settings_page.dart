@@ -313,6 +313,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ref.invalidate(settingsProvider);
   }
 
+  Future<void> _handleRefresh() async {
+    if (_isClearing) return;
+    try {
+      await Future.wait<void>(<Future<void>>[
+        ref.read(settingsProvider.notifier).load(),
+        ref.read(currencyProvider(_displayCurrencyCode).notifier).refresh(),
+      ]);
+      if (!mounted) return;
+      final refreshed = ref.read(currencyProvider(_displayCurrencyCode));
+      if (!refreshed.isLoading && refreshed.hasError) {
+        _showSnackBar(
+          AppException.friendlyMessage(
+            refreshed.error!,
+            fallback: 'Could not refresh exchange rates.',
+          ),
+        );
+      }
+    } on AppException catch (error) {
+      if (!mounted) return;
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh settings.',
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh settings.',
+        ),
+      );
+    }
+  }
+
   EdgeInsets _snackBarMargin(BuildContext context) {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     if (keyboardOpen) {
@@ -498,56 +534,64 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final isBudgetDirty = _isBudgetDirty(settings.monthlyBudget);
 
-    return SingleChildScrollView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: EdgeInsets.fromLTRB(
-        horizontalPadding,
-        AppSpacing.md,
-        horizontalPadding,
-        scrollBottomPadding,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          const _SettingsHeader(),
-          const SizedBox(height: AppSpacing.lg),
-          _BudgetAllowanceCard(
-            formKey: _budgetFormKey,
-            budgetController: _budgetController,
-            budgetFocusNode: _budgetFocusNode,
-            allowanceDay: settings.allowanceDay,
-            compactPadding: compactCardPadding,
-            isBudgetDirty: isBudgetDirty,
-            isSavingBudget: _isSavingBudget,
-            isSavingAllowanceDay: _isSavingAllowanceDay,
-            isClearing: _isClearing,
-            onSaveBudget: () => _saveBudget(settings.monthlyBudget),
-            onOpenAllowanceDayPicker: () =>
-                _openAllowanceDayPicker(settings.allowanceDay),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          _ThemeCard(
-            selectedMode: settings.themeMode,
-            compactPadding: compactCardPadding,
-            enabled: !_isSavingTheme && !_isClearing,
-            onSelectMode: (mode) => _selectThemeMode(mode, settings.themeMode),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          _CurrencyRatesCard(
-            quoteAsync: usdQuoteAsync ?? const AsyncLoading<RateQuote>(),
-            compactPadding: compactCardPadding,
-            isRefreshing: _isRefreshingRates,
-            isClearing: _isClearing,
-            onRefresh: _refreshRates,
-          ),
-          const SizedBox(height: AppSpacing.xl),
-          _ClearDataButton(
-            isClearing: _isClearing,
-            onPressed: (_isClearing || _isSavingBudget || _isSavingAllowanceDay)
-                ? null
-                : _confirmAndClearData,
-          ),
-        ],
+    return RefreshIndicator(
+      color: Theme.of(context).colorScheme.primary,
+      backgroundColor: context.colors.surface,
+      onRefresh: _handleRefresh,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.fromLTRB(
+          horizontalPadding,
+          AppSpacing.md,
+          horizontalPadding,
+          scrollBottomPadding,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const _SettingsHeader(),
+            const SizedBox(height: AppSpacing.lg),
+            _BudgetAllowanceCard(
+              formKey: _budgetFormKey,
+              budgetController: _budgetController,
+              budgetFocusNode: _budgetFocusNode,
+              allowanceDay: settings.allowanceDay,
+              compactPadding: compactCardPadding,
+              isBudgetDirty: isBudgetDirty,
+              isSavingBudget: _isSavingBudget,
+              isSavingAllowanceDay: _isSavingAllowanceDay,
+              isClearing: _isClearing,
+              onSaveBudget: () => _saveBudget(settings.monthlyBudget),
+              onOpenAllowanceDayPicker: () =>
+                  _openAllowanceDayPicker(settings.allowanceDay),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            _ThemeCard(
+              selectedMode: settings.themeMode,
+              compactPadding: compactCardPadding,
+              enabled: !_isSavingTheme && !_isClearing,
+              onSelectMode: (mode) =>
+                  _selectThemeMode(mode, settings.themeMode),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            _CurrencyRatesCard(
+              quoteAsync: usdQuoteAsync ?? const AsyncLoading<RateQuote>(),
+              compactPadding: compactCardPadding,
+              isRefreshing: _isRefreshingRates,
+              isClearing: _isClearing,
+              onRefresh: _refreshRates,
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            _ClearDataButton(
+              isClearing: _isClearing,
+              onPressed:
+                  (_isClearing || _isSavingBudget || _isSavingAllowanceDay)
+                  ? null
+                  : _confirmAndClearData,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -976,8 +1020,8 @@ class _ThemeSegment extends StatelessWidget {
           onTap: enabled ? onTap : null,
           borderRadius: borderRadius,
           child: AnimatedContainer(
-            duration: AppTheme.stateChange,
-            curve: AppTheme.easeOut,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
             constraints: const BoxConstraints(minHeight: 40),
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.sm,
@@ -990,14 +1034,14 @@ class _ThemeSegment extends StatelessWidget {
             ),
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
                 style: AppTypography.labelLg.copyWith(
                   color: selected ? activeForeground : inactiveForeground,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 ),
+                child: Text(label, maxLines: 1, softWrap: false),
               ),
             ),
           ),

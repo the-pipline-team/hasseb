@@ -6,10 +6,12 @@ import 'package:go_router/go_router.dart';
 import 'package:hasseb/core/errors/app_exception.dart';
 import 'package:hasseb/enums/category.dart';
 import 'package:hasseb/enums/wallet.dart';
+import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/models/currency_rate.dart';
 import 'package:hasseb/models/expense.dart';
 import 'package:hasseb/pages/history/history_page.dart';
 import 'package:hasseb/providers/expenses_provider.dart';
+import 'package:hasseb/providers/settings_provider.dart';
 import 'package:hasseb/providers/today_provider.dart';
 import 'package:hasseb/router.dart';
 import 'package:hasseb/theme/theme.dart';
@@ -25,10 +27,27 @@ class _LoadingExpensesNotifier extends ExpensesNotifier {
   Future<List<Expense>> build() => Completer<List<Expense>>().future;
 }
 
+class _FakeSettingsNotifier extends SettingsNotifier {
+  _FakeSettingsNotifier(this._initial);
+
+  final AppSettings _initial;
+  int loadCalls = 0;
+
+  @override
+  Future<AppSettings> build() async => _initial;
+
+  @override
+  Future<void> load() async {
+    loadCalls++;
+    await super.load();
+  }
+}
+
 class _FakeExpensesNotifier extends ExpensesNotifier {
   _FakeExpensesNotifier(this._items);
 
   List<Expense> _items;
+  int loadCalls = 0;
   Completer<void>? deleteGate;
   final List<String> deletedIds = <String>[];
   final List<Expense> undone = <Expense>[];
@@ -36,6 +55,12 @@ class _FakeExpensesNotifier extends ExpensesNotifier {
   @override
   Future<List<Expense>> build() async {
     return List<Expense>.unmodifiable(_items);
+  }
+
+  @override
+  Future<void> load() async {
+    loadCalls++;
+    await super.load();
   }
 
   @override
@@ -80,6 +105,7 @@ class _RetryableExpensesNotifier extends ExpensesNotifier {
 
 Widget _buildTestApp({
   required ExpensesNotifier expensesNotifier,
+  SettingsNotifier? settingsNotifier,
   DateTime? now,
   ThemeData? theme,
   GoRouter? router,
@@ -121,6 +147,8 @@ Widget _buildTestApp({
     overrides: [
       clockProvider.overrideWithValue(() => effectiveNow),
       expensesProvider.overrideWith(() => expensesNotifier),
+      if (settingsNotifier != null)
+        settingsProvider.overrideWith(() => settingsNotifier),
     ],
     child: MaterialApp.router(
       theme: theme ?? AppTheme.light,
@@ -730,5 +758,95 @@ void main() {
         },
       );
     }
+  });
+
+  group('HistoryPage pull-to-refresh and Hero tags', () {
+    testWidgets(
+      'pull-to-refresh reloads settings and expenses while keeping active month, search, and category filters intact',
+      (tester) async {
+        final items = <Expense>[
+          _egpExpense(
+            id: 'nov-food',
+            title: 'November Koshary',
+            amount: 55,
+            category: ExpenseCategory.food,
+            wallet: Wallet.cash,
+            date: DateTime(2026, 11, 14, 13, 0),
+          ),
+          _egpExpense(
+            id: 'nov-bus',
+            title: 'November Bus',
+            amount: 15,
+            category: ExpenseCategory.transport,
+            wallet: Wallet.cash,
+            date: DateTime(2026, 11, 14, 9, 0),
+          ),
+        ];
+        final expensesNotifier = _FakeExpensesNotifier(items);
+        final settingsNotifier = _FakeSettingsNotifier(
+          AppSettings(monthlyBudget: 3000, allowanceDay: 1, isOnboarded: true),
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            expensesNotifier: expensesNotifier,
+            settingsNotifier: settingsNotifier,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Pull-to-refresh also works on an empty month (Dec 2026 has no items).
+        expect(find.text('No expenses this month'), findsOneWidget);
+        expect(find.byType(RefreshIndicator), findsOneWidget);
+        await tester.fling(
+          find.byType(SingleChildScrollView),
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+        expect(settingsNotifier.loadCalls, 1);
+        expect(expensesNotifier.loadCalls, 1);
+
+        // Switch to November 2026, set category filter and search query.
+        await tester.tap(find.byTooltip('Previous month'));
+        await tester.pumpAndSettle();
+        expect(find.text('November 2026'), findsOneWidget);
+
+        await tester.tap(find.text('Food'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Koshary');
+        await tester.pumpAndSettle();
+
+        expect(find.text('November Koshary'), findsOneWidget);
+        expect(find.text('November Bus'), findsNothing);
+
+        // Verify ExpenseRow carries matching Hero tag.
+        final hero = tester.widget<Hero>(
+          find.descendant(
+            of: find.byType(ExpenseRow),
+            matching: find.byType(Hero),
+          ),
+        );
+        expect(hero.tag, 'expense-icon-nov-food');
+
+        // Pull to refresh on filtered populated list.
+        await tester.fling(
+          find.byType(CustomScrollView),
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        expect(settingsNotifier.loadCalls, 2);
+        expect(expensesNotifier.loadCalls, 2);
+        expect(find.text('November 2026'), findsOneWidget);
+        expect(find.text('November Koshary'), findsOneWidget);
+        expect(find.text('November Bus'), findsNothing);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller?.text,
+          'Koshary',
+        );
+      },
+    );
   });
 }

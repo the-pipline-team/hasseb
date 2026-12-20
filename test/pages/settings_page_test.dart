@@ -61,6 +61,7 @@ class _SpySettingsNotifier extends SettingsNotifier {
   _SpySettingsNotifier(this._current);
 
   AppSettings _current;
+  int loadCalls = 0;
   final List<double> updatedBudgets = <double>[];
   final List<int> updatedAllowanceDays = <int>[];
   final List<AppThemeMode> updatedThemes = <AppThemeMode>[];
@@ -69,6 +70,12 @@ class _SpySettingsNotifier extends SettingsNotifier {
 
   @override
   Future<AppSettings> build() async => _current;
+
+  @override
+  Future<void> load() async {
+    loadCalls++;
+    await super.load();
+  }
 
   void pushExternal(AppSettings next) {
     _current = next;
@@ -1160,5 +1167,58 @@ void main() {
         },
       );
     }
+  });
+
+  group('SettingsPage pull-to-refresh', () {
+    testWidgets(
+      'pull-to-refresh reloads settings and triggers live Dio currency refresh while keeping cached fallback offline',
+      (tester) async {
+        final settingsNotifier = _SpySettingsNotifier(_sampleSettings());
+        final adapter = _SwitchableRateAdapter();
+        final currencyService = await _createCurrencyService(adapter: adapter);
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            settingsNotifier: settingsNotifier,
+            currencyService: currencyService,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(RefreshIndicator), findsOneWidget);
+        expect(find.text('1 USD = EGP 50.00'), findsOneWidget);
+        expect(find.text('Live'), findsOneWidget);
+        expect(adapter.calls, 1);
+
+        // Update live rate on mock Dio adapter and pull down to refresh.
+        adapter.usdPerEgp = 1 / 52.0; // 1 USD = 52.00 EGP
+        await tester.fling(
+          find.byType(SingleChildScrollView),
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        expect(settingsNotifier.loadCalls, 1);
+        expect(adapter.calls, 2);
+        expect(find.text('1 USD = EGP 52.00'), findsOneWidget);
+        expect(find.text('Live'), findsOneWidget);
+
+        // Go offline and pull down again: cached fallback is preserved.
+        adapter.offline = true;
+        await tester.fling(
+          find.byType(SingleChildScrollView),
+          const Offset(0, 400),
+          1000,
+        );
+        await tester.pumpAndSettle();
+
+        expect(settingsNotifier.loadCalls, 2);
+        expect(adapter.calls, 3);
+        expect(find.text('1 USD = EGP 52.00'), findsOneWidget);
+        expect(find.text('Cached'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

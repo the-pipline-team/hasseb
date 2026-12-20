@@ -83,9 +83,15 @@ class _NavButton extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  static const Duration _transitionDuration = Duration(milliseconds: 220);
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final iconColor = selected
+        ? colors.primary
+        : colors.onGlass.withValues(alpha: 0.55);
+
     return Semantics(
       button: true,
       selected: selected,
@@ -99,43 +105,43 @@ class _NavButton extends StatelessWidget {
             onTap: onTap,
             customBorder: const CircleBorder(),
             child: Center(
-              child: selected
-                  ? _ActiveIcon(icon: item.icon)
-                  : Icon(
-                      item.icon,
-                      color: colors.onGlass.withValues(alpha: 0.55),
+              child: AnimatedContainer(
+                duration: _transitionDuration,
+                curve: Curves.easeOutCubic,
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: selected ? colors.onPrimary : Colors.transparent,
+                  shape: BoxShape.circle,
+                  boxShadow: selected
+                      ? <BoxShadow>[
+                          BoxShadow(
+                            color: colors.shadow,
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ]
+                      : const <BoxShadow>[],
+                ),
+                child: Center(
+                  child: AnimatedScale(
+                    scale: selected ? 1.0 : 0.92,
+                    duration: _transitionDuration,
+                    curve: Curves.easeOutCubic,
+                    child: TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(end: iconColor),
+                      duration: _transitionDuration,
+                      curve: Curves.easeOutCubic,
+                      builder: (context, color, _) =>
+                          Icon(item.icon, color: color ?? iconColor),
                     ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ActiveIcon extends StatelessWidget {
-  const _ActiveIcon({required this.icon});
-
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: colors.onPrimary,
-        shape: BoxShape.circle,
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: colors.shadow,
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Icon(icon, color: colors.primary),
     );
   }
 }

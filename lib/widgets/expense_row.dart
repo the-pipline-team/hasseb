@@ -13,6 +13,7 @@ class ExpenseRow extends StatelessWidget {
     required this.amountText,
     this.secondaryAmountText,
     required this.icon,
+    this.iconHeroTag,
     this.onTap,
     this.onDelete,
   });
@@ -22,6 +23,7 @@ class ExpenseRow extends StatelessWidget {
   final String amountText;
   final String? secondaryAmountText;
   final IconData icon;
+  final Object? iconHeroTag;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
 
@@ -65,7 +67,7 @@ class ExpenseRow extends StatelessWidget {
                     : 136.0;
                 return Row(
                   children: <Widget>[
-                    _LeadingIcon(icon: icon),
+                    _LeadingIcon(icon: icon, heroTag: iconHeroTag),
                     const SizedBox(width: 10),
                     Expanded(
                       child: _TitleColumn(title: title, subtitle: subtitle),
@@ -114,14 +116,15 @@ class ExpenseRow extends StatelessWidget {
 }
 
 class _LeadingIcon extends StatelessWidget {
-  const _LeadingIcon({required this.icon});
+  const _LeadingIcon({required this.icon, this.heroTag});
 
   final IconData icon;
+  final Object? heroTag;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    return Container(
+    final badge = Container(
       width: 40,
       height: 40,
       decoration: BoxDecoration(
@@ -129,6 +132,11 @@ class _LeadingIcon extends StatelessWidget {
         shape: BoxShape.circle,
       ),
       child: Icon(icon, size: 20, color: colors.onGlass),
+    );
+    if (heroTag == null) return badge;
+    return Hero(
+      tag: heroTag!,
+      child: Material(type: MaterialType.transparency, child: badge),
     );
   }
 }
