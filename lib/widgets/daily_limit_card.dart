@@ -18,6 +18,10 @@ class DailyLimitCard extends StatelessWidget {
     required this.dailyTargetText,
     required this.spentTodayText,
     required this.onAddExpense,
+    this.availableLabel = 'Available to spend now',
+    this.dailyTargetLabel = 'Daily target',
+    this.spentTodayLabel = 'Spent today',
+    this.remainingCycleLabel = 'Remaining cycle budget',
     this.addButtonLabel = 'Add expense',
     this.addButtonMeta = '30 sec',
     required this.remainingCycleText,
@@ -31,6 +35,10 @@ class DailyLimitCard extends StatelessWidget {
   final String dailyTargetText;
   final String spentTodayText;
   final VoidCallback onAddExpense;
+  final String availableLabel;
+  final String dailyTargetLabel;
+  final String spentTodayLabel;
+  final String remainingCycleLabel;
   final String addButtonLabel;
   final String? addButtonMeta;
   final String remainingCycleText;
@@ -52,14 +60,18 @@ class DailyLimitCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _CardTopRow(statusLabel: statusLabel, tone: tone),
+              _CardTopRow(
+                availableLabel: availableLabel,
+                statusLabel: statusLabel,
+                tone: tone,
+              ),
               const SizedBox(height: AppSpacing.sm),
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 260),
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeInCubic,
                 layoutBuilder: (currentChild, previousChildren) => Stack(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   children: <Widget>[...previousChildren, ?currentChild],
                 ),
                 transitionBuilder: (child, animation) {
@@ -75,7 +87,7 @@ class DailyLimitCard extends StatelessWidget {
                 child: FittedBox(
                   key: ValueKey<String>(availableText),
                   fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   child: Text(
                     availableText,
                     maxLines: 1,
@@ -94,7 +106,7 @@ class DailyLimitCard extends StatelessWidget {
                 children: <Widget>[
                   Expanded(
                     child: _MetricColumn(
-                      label: 'Daily target',
+                      label: dailyTargetLabel,
                       value: dailyTargetText,
                       alignment: CrossAxisAlignment.start,
                     ),
@@ -102,7 +114,7 @@ class DailyLimitCard extends StatelessWidget {
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
                     child: _MetricColumn(
-                      label: 'Spent today',
+                      label: spentTodayLabel,
                       value: spentTodayText,
                       alignment: CrossAxisAlignment.end,
                     ),
@@ -124,6 +136,7 @@ class DailyLimitCard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
           child: _CycleProgressDeck(
+            label: remainingCycleLabel,
             remainingCycleText: remainingCycleText,
             progress: clampedProgress,
             isOverBudget: tone == DailyLimitTone.overBudget,
@@ -142,8 +155,13 @@ class DailyLimitCard extends StatelessWidget {
 }
 
 class _CardTopRow extends StatelessWidget {
-  const _CardTopRow({required this.statusLabel, required this.tone});
+  const _CardTopRow({
+    required this.availableLabel,
+    required this.statusLabel,
+    required this.tone,
+  });
 
+  final String availableLabel;
   final String statusLabel;
   final DailyLimitTone tone;
 
@@ -156,7 +174,7 @@ class _CardTopRow extends StatelessWidget {
       builder: (context, constraints) {
         final stack = constraints.maxWidth < 260 && textScale > 1.35;
         final labelWidget = Text(
-          'Available to spend now',
+          availableLabel,
           maxLines: stack ? 2 : 1,
           overflow: TextOverflow.ellipsis,
           style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
@@ -166,7 +184,9 @@ class _CardTopRow extends StatelessWidget {
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           layoutBuilder: (currentChild, previousChildren) => Stack(
-            alignment: stack ? Alignment.centerLeft : Alignment.centerRight,
+            alignment: stack
+                ? AlignmentDirectional.centerStart
+                : AlignmentDirectional.centerEnd,
             children: <Widget>[...previousChildren, ?currentChild],
           ),
           child: _StatusPill(
@@ -300,7 +320,9 @@ class _MetricColumn extends StatelessWidget {
         const SizedBox(height: AppSpacing.xs),
         FittedBox(
           fit: BoxFit.scaleDown,
-          alignment: isEnd ? Alignment.centerRight : Alignment.centerLeft,
+          alignment: isEnd
+              ? AlignmentDirectional.centerEnd
+              : AlignmentDirectional.centerStart,
           child: Text(
             value,
             maxLines: 1,
@@ -317,11 +339,13 @@ class _MetricColumn extends StatelessWidget {
 
 class _CycleProgressDeck extends StatelessWidget {
   const _CycleProgressDeck({
+    required this.label,
     required this.remainingCycleText,
     required this.progress,
     required this.isOverBudget,
   });
 
+  final String label;
   final String remainingCycleText;
   final double progress;
   final bool isOverBudget;
@@ -351,7 +375,7 @@ class _CycleProgressDeck extends StatelessWidget {
               Flexible(
                 flex: 2,
                 child: Text(
-                  'Remaining cycle budget',
+                  label,
                   maxLines: 2,
                   softWrap: true,
                   style: AppTypography.bodySm.copyWith(

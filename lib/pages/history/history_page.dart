@@ -2,14 +2,12 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/errors/app_exception.dart';
-import '../../core/formatters/egp_formatter.dart';
 import '../../core/utils/date_cycle_utils.dart';
 import '../../enums/category.dart';
-import '../../enums/wallet.dart';
+import '../../l10n/app_strings.dart';
 import '../../logic/history_filter.dart';
 import '../../models/expense.dart';
 import '../../providers/expenses_provider.dart';
@@ -24,10 +22,6 @@ import '../../widgets/expense_row.dart';
 import '../../widgets/floating_nav_bar.dart';
 import '../../widgets/state_widgets.dart';
 import '../shared/expense_ui_helpers.dart';
-
-final DateFormat _fullMonthFormat = DateFormat('MMMM yyyy', 'en_US');
-final DateFormat _compactMonthFormat = DateFormat('MMM yyyy', 'en_US');
-final DateFormat _dayHeaderDateFormat = DateFormat('EEE, MMM d', 'en_US');
 
 /// Calendar-month expense history with search, category filters, day grouping,
 /// and cross-tab safe delete/undo.
@@ -99,22 +93,18 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
       ]);
     } on AppException catch (error) {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       _presentSnackBar(
         ScaffoldMessenger.of(context),
-        message: AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh your expenses.',
-        ),
+        message: s.friendlyError(error, fallback: s.couldNotRefreshExpenses),
         margin: _snackBarMargin(context),
       );
     } catch (error) {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       _presentSnackBar(
         ScaffoldMessenger.of(context),
-        message: AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh your expenses.',
-        ),
+        message: s.friendlyError(error, fallback: s.couldNotRefreshExpenses),
         margin: _snackBarMargin(context),
       );
     }
@@ -125,23 +115,26 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
     final fallbackMargin = _snackBarMargin(context);
+    final initialStrings = AppStrings.of(context);
     try {
       final deleted = await container
           .read(expensesProvider.notifier)
           .delete(expense.id);
       if (!mounted) return;
+      final s = AppStrings.of(context);
       final margin = _snackBarMargin(context);
       _presentSnackBar(
         messenger,
-        message: 'Deleted "${deleted.title}"',
+        message: s.deletedExpenseSnack(deleted.title),
         margin: margin,
         duration: const Duration(seconds: 3),
         action: SnackBarAction(
-          label: 'Undo',
+          label: s.undo,
           onPressed: () => _undoDelete(
             container: container,
             messenger: messenger,
             deleted: deleted,
+            strings: s,
             fallbackMargin: fallbackMargin,
           ),
         ),
@@ -150,9 +143,9 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
       if (!mounted) return;
       _presentSnackBar(
         messenger,
-        message: AppException.friendlyMessage(
+        message: initialStrings.friendlyError(
           error,
-          fallback: 'Could not delete expense.',
+          fallback: initialStrings.couldNotDeleteExpense,
         ),
         margin: _snackBarMargin(context),
       );
@@ -165,18 +158,20 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     required ProviderContainer container,
     required ScaffoldMessengerState messenger,
     required Expense deleted,
+    required AppStrings strings,
     required EdgeInsets fallbackMargin,
   }) async {
     try {
       await container.read(expensesProvider.notifier).undo(deleted);
     } catch (error) {
       if (!messenger.mounted) return;
+      final activeStrings = mounted ? AppStrings.of(context) : strings;
       final margin = mounted ? _snackBarMargin(context) : fallbackMargin;
       _presentSnackBar(
         messenger,
-        message: AppException.friendlyMessage(
+        message: activeStrings.friendlyError(
           error,
-          fallback: 'Could not restore expense.',
+          fallback: activeStrings.couldNotRestoreExpense,
         ),
         margin: margin,
       );
@@ -260,9 +255,12 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
         (filter.year == today.year && filter.month < today.month);
     final canGoPrevious = filter.year > 1 || filter.month > 1;
 
-    final selectedMonthDate = DateTime(filter.year, filter.month);
-    final fullMonthLabel = _fullMonthFormat.format(selectedMonthDate);
-    final compactMonthLabel = _compactMonthFormat.format(selectedMonthDate);
+    final s = AppStrings.of(context);
+    final fullMonthLabel = s.formatFullMonthYear(filter.year, filter.month);
+    final compactMonthLabel = s.formatCompactMonthYear(
+      filter.year,
+      filter.month,
+    );
 
     final screenWidth = MediaQuery.sizeOf(context).width;
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -331,6 +329,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     required double scrollBottomPadding,
     required double navClearance,
   }) {
+    final s = AppStrings.of(context);
     final header = _HistoryHeader(
       monthLabel: displayMonthLabel,
       fullMonthLabel: fullMonthLabel,
@@ -358,9 +357,9 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
             child: ScrollableStateWrapper(
               bottomClearance: navClearance,
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: const Padding(
-                padding: EdgeInsets.all(AppSpacing.xl),
-                child: LoadingView(message: 'Loading expenses...'),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: LoadingView(message: s.loadingExpenses),
               ),
             ),
           ),
@@ -385,10 +384,11 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
               bottomClearance: navClearance,
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: ErrorView(
-                message: AppException.friendlyMessage(
+                message: s.friendlyError(
                   error,
-                  fallback: 'Could not load your expenses.',
+                  fallback: s.couldNotLoadExpenses,
                 ),
+                retryLabel: s.tryAgain,
                 onRetry: _retryLoad,
               ),
             ),
@@ -423,14 +423,14 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                 child: EmptyView(
                   icon: Icons.receipt_long_outlined,
                   title: isCurrentMonth
-                      ? 'No expenses this month'
-                      : 'No expenses in $fullMonthLabel',
+                      ? s.noExpensesThisMonth
+                      : s.noExpensesInMonth(fullMonthLabel),
                   subtitle: isCurrentMonth
-                      ? 'Log an expense to start tracking your spending history.'
-                      : 'Nothing was recorded during this month.',
+                      ? s.logExpenseToStartHistory
+                      : s.nothingRecordedDuringMonth,
                   actionLabel: isCurrentMonth
-                      ? 'Add expense'
-                      : 'Back to current month',
+                      ? s.addExpense
+                      : s.backToCurrentMonth,
                   onAction: isCurrentMonth
                       ? () => context.push(AppRoutes.addExpense)
                       : () => _jumpToCurrentMonth(today),
@@ -457,7 +457,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     final hasActiveFilter =
         filter.query.trim().isNotEmpty || filter.category != null;
     final filteredTotalPiastres = _sumPiastres(filtered);
-    final entries = _buildGroupedEntries(filtered, today);
+    final entries = _buildGroupedEntries(filtered, today, s);
 
     return RefreshIndicator(
       color: Theme.of(context).colorScheme.primary,
@@ -520,10 +520,9 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
               sliver: SliverToBoxAdapter(
                 child: EmptyView(
                   icon: Icons.search_off_rounded,
-                  title: 'No matching expenses',
-                  subtitle:
-                      'Try a different keyword or clear your active filters.',
-                  actionLabel: 'Clear filters',
+                  title: s.noMatchingExpenses,
+                  subtitle: s.tryDifferentKeyword,
+                  actionLabel: s.clearFilters,
                   onAction: _clearFilters,
                 ),
               ),
@@ -552,16 +551,17 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                       ),
                       child: ExpenseRow(
                         title: entry.expense.title,
-                        subtitle: _expenseSubtitle(entry.expense),
-                        amountText: EgpFormatter.egp(entry.expense.amountInEgp),
+                        subtitle: _expenseSubtitle(entry.expense, s),
+                        amountText: s.formatEgp(entry.expense.amountInEgp),
                         secondaryAmountText: entry.expense.isEgp
                             ? null
-                            : EgpFormatter.money(
+                            : s.formatMoney(
                                 entry.expense.amount,
                                 entry.expense.currencyCode,
                               ),
                         icon: categoryIcon(entry.expense.category),
                         iconHeroTag: 'expense-icon-${entry.expense.id}',
+                        deleteTooltip: s.delete,
                         onTap: () => context.push(
                           AppRoutes.expenseDetails.replaceFirst(
                             ':id',
@@ -606,6 +606,7 @@ class _HistoryHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxSwitcherWidth = constraints.hasBoundedWidth
@@ -620,7 +621,7 @@ class _HistoryHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    'Calendar month',
+                    s.calendarMonth,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTypography.bodySm.copyWith(
@@ -630,9 +631,9 @@ class _HistoryHeader extends StatelessWidget {
                   const SizedBox(height: 2),
                   FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     child: Text(
-                      'History',
+                      s.history,
                       maxLines: 1,
                       softWrap: false,
                       style: AppTypography.headlineLg.copyWith(
@@ -688,6 +689,15 @@ class _MonthSwitcherPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final previousIcon = isRtl
+        ? Icons.chevron_right_rounded
+        : Icons.chevron_left_rounded;
+    final nextIcon = isRtl
+        ? Icons.chevron_left_rounded
+        : Icons.chevron_right_rounded;
+
     return DecoratedBox(
       decoration: AppGlass.decoration(
         colors: colors,
@@ -700,21 +710,19 @@ class _MonthSwitcherPill extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             _MonthArrowButton(
-              icon: Icons.chevron_left_rounded,
-              label: 'Previous month',
+              icon: previousIcon,
+              label: s.previousMonth,
               enabled: canGoPrevious,
               onPressed: onPreviousMonth,
             ),
             Flexible(
               child: Tooltip(
-                message: isCurrentMonth
-                    ? fullMonthLabel
-                    : 'Back to current month',
+                message: isCurrentMonth ? fullMonthLabel : s.backToCurrentMonth,
                 child: Semantics(
                   button: !isCurrentMonth,
                   label: isCurrentMonth
                       ? fullMonthLabel
-                      : '$fullMonthLabel, tap to jump to current month',
+                      : s.tapToJumpCurrentMonth(fullMonthLabel),
                   child: Material(
                     type: MaterialType.transparency,
                     child: InkWell(
@@ -743,8 +751,8 @@ class _MonthSwitcherPill extends StatelessWidget {
               ),
             ),
             _MonthArrowButton(
-              icon: Icons.chevron_right_rounded,
-              label: 'Next month',
+              icon: nextIcon,
+              label: s.nextMonth,
               enabled: canGoNext,
               onPressed: onNextMonth,
             ),
@@ -821,6 +829,7 @@ class _SearchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return TextField(
       controller: controller,
       focusNode: focusNode,
@@ -828,12 +837,12 @@ class _SearchBar extends StatelessWidget {
       onChanged: onChanged,
       style: AppTypography.bodyMd.copyWith(color: colors.onSurface),
       decoration: InputDecoration(
-        hintText: 'Search title or note...',
+        hintText: s.searchHint,
         prefixIcon: Icon(Icons.search_rounded, color: colors.onSurfaceMuted),
         suffixIcon: hasText
             ? IconButton(
                 onPressed: onClear,
-                tooltip: 'Clear search',
+                tooltip: s.clearSearch,
                 icon: Icon(Icons.close_rounded, color: colors.onSurfaceMuted),
               )
             : null,
@@ -857,20 +866,21 @@ class _CategoryFilterStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       child: Row(
         children: <Widget>[
           _CategoryChip(
-            label: 'All',
+            label: s.allCategories,
             selected: selectedCategory == null,
             onTap: () => onSelect(null),
           ),
           for (final category in ExpenseCategory.values) ...<Widget>[
             const SizedBox(width: AppSpacing.sm),
             _CategoryChip(
-              label: category.label,
+              label: s.categoryLabel(category),
               selected: selectedCategory == category,
               onTap: () => onSelect(category),
             ),
@@ -951,8 +961,9 @@ class _SummaryStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final totalText = EgpFormatter.egp(totalPiastres / 100);
-    final countText = '$count ${count == 1 ? 'expense' : 'expenses'}';
+    final s = AppStrings.of(context);
+    final totalText = s.formatEgp(totalPiastres / 100);
+    final countText = s.expenseCount(count);
 
     final clearButton = hasActiveFilter
         ? TextButton(
@@ -966,7 +977,7 @@ class _SummaryStrip extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: Text(
-              'Clear',
+              s.clear,
               maxLines: 1,
               softWrap: false,
               style: AppTypography.labelLg.copyWith(color: colors.coralText),
@@ -994,7 +1005,7 @@ class _SummaryStrip extends StatelessWidget {
                       Expanded(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
+                          alignment: AlignmentDirectional.centerStart,
                           child: Text(
                             totalText,
                             maxLines: 1,
@@ -1032,7 +1043,7 @@ class _SummaryStrip extends StatelessWidget {
                 Expanded(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     child: Text(
                       totalText,
                       maxLines: 1,
@@ -1047,7 +1058,7 @@ class _SummaryStrip extends StatelessWidget {
                   constraints: BoxConstraints(maxWidth: maxCountWidth),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
+                    alignment: AlignmentDirectional.centerEnd,
                     child: Text(
                       countText,
                       maxLines: 1,
@@ -1081,7 +1092,7 @@ class _DayHeaderPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final totalText = EgpFormatter.egp(totalPiastres / 100);
+    final totalText = AppStrings.of(context).formatEgp(totalPiastres / 100);
     return DecoratedBox(
       decoration: AppGlass.nested(colors: colors, radius: AppRadius.base),
       child: Padding(
@@ -1108,7 +1119,7 @@ class _DayHeaderPill extends StatelessWidget {
                   constraints: BoxConstraints(maxWidth: maxTotalWidth),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
+                    alignment: AlignmentDirectional.centerEnd,
                     child: Text(
                       totalText,
                       maxLines: 1,
@@ -1153,6 +1164,7 @@ final class _ExpenseEntry extends _HistoryListEntry {
 List<_HistoryListEntry> _buildGroupedEntries(
   List<Expense> expenses,
   DateTime today,
+  AppStrings s,
 ) {
   if (expenses.isEmpty) return const <_HistoryListEntry>[];
 
@@ -1175,11 +1187,11 @@ List<_HistoryListEntry> _buildGroupedEntries(
     final day = sortedDays[groupIndex];
     final items = byDay[day]!..sort(newestFirst);
     final dayTotalPiastres = _sumPiastres(items);
-    final dateStr = _dayHeaderDateFormat.format(day);
+    final dateStr = s.formatHeaderDate(day);
     final label = day == todayDay
-        ? 'Today · $dateStr'
+        ? '${s.today} · $dateStr'
         : day == yesterdayDay
-        ? 'Yesterday · $dateStr'
+        ? '${s.yesterday} · $dateStr'
         : dateStr;
 
     entries.add(
@@ -1208,11 +1220,5 @@ int _sumPiastres(Iterable<Expense> expenses) {
   return total;
 }
 
-String _shortWalletLabel(Wallet wallet) => switch (wallet) {
-  Wallet.cash => 'Cash',
-  Wallet.card => 'Card',
-  Wallet.mobileWallet => 'Wallet',
-};
-
-String _expenseSubtitle(Expense expense) =>
-    '${expense.category.label} · ${_shortWalletLabel(expense.wallet)}';
+String _expenseSubtitle(Expense expense, AppStrings s) =>
+    '${s.categoryLabel(expense.category)} · ${s.shortWalletLabel(expense.wallet)}';

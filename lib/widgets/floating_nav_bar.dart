@@ -92,48 +92,52 @@ class _NavButton extends StatelessWidget {
         ? colors.primary
         : colors.onGlass.withValues(alpha: 0.55);
 
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: item.label,
-      child: SizedBox(
-        width: 56,
-        height: 48,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
-            customBorder: const CircleBorder(),
-            child: Center(
-              child: AnimatedContainer(
-                duration: _transitionDuration,
-                curve: Curves.easeOutCubic,
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: selected ? colors.onPrimary : Colors.transparent,
-                  shape: BoxShape.circle,
-                  boxShadow: selected
-                      ? <BoxShadow>[
-                          BoxShadow(
-                            color: colors.shadow,
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ]
-                      : const <BoxShadow>[],
-                ),
-                child: Center(
-                  child: AnimatedScale(
-                    scale: selected ? 1.0 : 0.92,
-                    duration: _transitionDuration,
-                    curve: Curves.easeOutCubic,
-                    child: TweenAnimationBuilder<Color?>(
-                      tween: ColorTween(end: iconColor),
+    return Tooltip(
+      message: item.label,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: item.label,
+        child: SizedBox(
+          width: 56,
+          height: 48,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onTap,
+              customBorder: const CircleBorder(),
+              child: Center(
+                child: AnimatedContainer(
+                  duration: _transitionDuration,
+                  curve: Curves.easeOutCubic,
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: selected ? colors.onPrimary : Colors.transparent,
+                    shape: BoxShape.circle,
+                    boxShadow: selected
+                        ? <BoxShadow>[
+                            BoxShadow(
+                              color: colors.shadow,
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
+                          ]
+                        : const <BoxShadow>[],
+                  ),
+                  child: Center(
+                    child: AnimatedScale(
+                      scale: selected ? 1.0 : 0.92,
                       duration: _transitionDuration,
                       curve: Curves.easeOutCubic,
-                      builder: (context, color, _) =>
-                          Icon(item.icon, color: color ?? iconColor),
+                      child: TweenAnimationBuilder<Color?>(
+                        tween: ColorTween(end: iconColor),
+                        duration: _transitionDuration,
+                        curve: Curves.easeOutCubic,
+                        builder: (context, color, _) =>
+                            Icon(item.icon, color: color ?? iconColor),
+                      ),
                     ),
                   ),
                 ),

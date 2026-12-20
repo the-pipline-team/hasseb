@@ -154,6 +154,7 @@ Widget _buildTestApp({
   required ExpensesNotifier expensesNotifier,
   CurrencyService? currencyService,
   ThemeData? theme,
+  Locale? locale,
   double textScale = 1.0,
   EdgeInsets viewInsets = EdgeInsets.zero,
   DateTime Function()? clock,
@@ -190,6 +191,9 @@ Widget _buildTestApp({
     ],
     child: MaterialApp.router(
       theme: theme ?? AppTheme.light,
+      locale: locale,
+      supportedLocales: const <Locale>[Locale('en'), Locale('ar')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: router,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
@@ -901,5 +905,61 @@ void main() {
         }
       },
     );
+  });
+
+  group('AddEditExpensePage Arabic RTL', () {
+    for (final (modeName, theme) in <(String, ThemeData)>[
+      ('Light', AppTheme.light),
+      ('Dark', AppTheme.dark),
+    ]) {
+      testWidgets(
+        'renders Arabic labels, categories, wallets, validation, and zero overflow at 320px and 2.0x text scale ($modeName)',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 568);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          await tester.pumpWidget(
+            _buildTestApp(
+              expensesNotifier: _FakeExpensesNotifier(const <Expense>[]),
+              theme: theme,
+              locale: const Locale('ar'),
+              textScale: 2.0,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            Directionality.of(tester.element(find.byType(AddEditExpensePage))),
+            TextDirection.rtl,
+          );
+          expect(find.text('إضافة مصروف'), findsOneWidget);
+          expect(find.text('المبلغ'), findsOneWidget);
+          expect(find.text('العملة الافتراضية'), findsOneWidget);
+          expect(find.text('العنوان'), findsOneWidget);
+          expect(find.text('الفئة'), findsOneWidget);
+          expect(find.text('أكل'), findsOneWidget);
+          expect(find.text('أدوات دراسية'), findsOneWidget);
+          expect(find.text('المحفظة'), findsOneWidget);
+          expect(find.text('كاش'), findsOneWidget);
+          expect(find.text('كارت بنك'), findsOneWidget);
+          expect(find.text('محفظة موبايل'), findsOneWidget);
+          expect(find.text('التاريخ'), findsOneWidget);
+          expect(find.text('اليوم'), findsOneWidget);
+          expect(find.text('أمس'), findsOneWidget);
+          expect(find.text('حفظ المصروف'), findsOneWidget);
+
+          // Trigger Arabic validation messages on empty submit.
+          await tester.tap(find.text('حفظ المصروف'));
+          await tester.pumpAndSettle();
+          expect(find.text('المبلغ مطلوب'), findsOneWidget);
+          expect(find.text('العنوان مطلوب'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   });
 }

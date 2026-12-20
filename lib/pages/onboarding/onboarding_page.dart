@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/errors/app_exception.dart';
 import '../../core/validators/expense_validator.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/app_settings.dart';
+import '../../providers/locale_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_radius.dart';
@@ -31,6 +32,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 
   int _selectedDay = AppSettings.minAllowanceDay;
   bool _isSaving = false;
+  bool _isSwitchingLocale = false;
 
   @override
   void dispose() {
@@ -46,14 +48,46 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 
   Future<void> _openCustomDayPicker() async {
     FocusScope.of(context).unfocus();
+    final s = AppStrings.of(context);
     final picked = await showAllowanceDaySheet(
       context,
       selectedDay: _selectedDay,
       minDay: AppSettings.minAllowanceDay,
       maxDay: AppSettings.maxAllowanceDay,
+      title: s.chooseAllowanceDayTitle,
+      subtitle: s.chooseAllowanceDaySubtitle(
+        AppSettings.minAllowanceDay,
+        AppSettings.maxAllowanceDay,
+      ),
+      daySemanticsBuilder: s.dayNumber,
     );
     if (picked != null && mounted) {
       _selectDay(picked);
+    }
+  }
+
+  Future<void> _toggleLocale(AppLocale currentLocale) async {
+    if (_isSwitchingLocale || _isSaving) return;
+    final nextLocale = currentLocale == AppLocale.ar
+        ? AppLocale.en
+        : AppLocale.ar;
+    setState(() => _isSwitchingLocale = true);
+    try {
+      await ref.read(settingsProvider.notifier).setLocale(nextLocale);
+    } catch (error) {
+      if (!mounted) return;
+      final s = AppStrings.of(context);
+      final message = s.friendlyError(
+        error,
+        fallback: s.couldNotUpdateLanguage,
+      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) {
+        setState(() => _isSwitchingLocale = false);
+      }
     }
   }
 
@@ -76,10 +110,8 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      final message = AppException.friendlyMessage(
-        error,
-        fallback: 'Could not save your budget. Please try again.',
-      );
+      final s = AppStrings.of(context);
+      final message = s.friendlyError(error, fallback: s.couldNotSaveBudget);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
@@ -93,6 +125,8 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
+    final currentLocale = ref.watch(localeProvider);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
@@ -111,7 +145,10 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      const _HeaderRow(),
+                      _HeaderRow(
+                        isSwitchingLocale: _isSwitchingLocale,
+                        onToggleLocale: () => _toggleLocale(currentLocale),
+                      ),
                       const SizedBox(height: AppSpacing.xl),
                       const _TitleSection(),
                       const SizedBox(height: AppSpacing.lg),
@@ -132,9 +169,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                       const Spacer(),
                       const SizedBox(height: AppSpacing.xl),
                       PillButton(
-                        label: _isSaving
-                            ? 'Saving...'
-                            : 'Save & start tracking',
+                        label: _isSaving ? s.saving : s.saveAndStartTracking,
                         style: PillButtonStyle.primary,
                         icon: _isSaving
                             ? SizedBox(
@@ -161,44 +196,120 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 }
 
 class _HeaderRow extends StatelessWidget {
-  const _HeaderRow();
+  const _HeaderRow({
+    required this.isSwitchingLocale,
+    required this.onToggleLocale,
+  });
+
+  final bool isSwitchingLocale;
+  final VoidCallback onToggleLocale;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    return Row(
+    final s = AppStrings.of(context);
+    final brand = Row(
+      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Expanded(
-          child: Row(
-            children: <Widget>[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-                child: Image.asset(
-                  'assets/icons/appicon.png',
-                  width: 32,
-                  height: 32,
-                  cacheWidth: 96,
-                  cacheHeight: 96,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Flexible(
-                child: Text(
-                  'Hasseb · حاسب',
-                  style: AppTypography.titleMd.copyWith(
-                    color: colors.onSurface,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+        ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          child: Image.asset(
+            'assets/icons/appicon.png',
+            width: 32,
+            height: 32,
+            cacheWidth: 96,
+            cacheHeight: 96,
+            fit: BoxFit.cover,
           ),
         ),
         const SizedBox(width: AppSpacing.sm),
-        const _OfflineBadge(),
+        Flexible(
+          child: Text(
+            s.brandTitle,
+            style: AppTypography.titleMd.copyWith(color: colors.onSurface),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
+    );
+
+    final pills = Wrap(
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        const _OfflineBadge(),
+        _LanguageTogglePill(enabled: !isSwitchingLocale, onTap: onToggleLocale),
+      ],
+    );
+
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
+      children: <Widget>[brand, pills],
+    );
+  }
+}
+
+class _LanguageTogglePill extends StatelessWidget {
+  const _LanguageTogglePill({required this.enabled, required this.onTap});
+
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final s = AppStrings.of(context);
+    final borderRadius = BorderRadius.circular(AppRadius.pill);
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      excludeSemantics: true,
+      label: s.quickLanguageSwitchSemantics,
+      onTap: enabled ? onTap : null,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: colors.glass,
+            border: Border.all(color: colors.glassBorder),
+            borderRadius: borderRadius,
+          ),
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            borderRadius: borderRadius,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.language_rounded,
+                    size: 15,
+                    color: colors.onSurfaceMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      s.quickLanguageSwitchLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.labelSm.copyWith(
+                        color: colors.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -209,6 +320,7 @@ class _OfflineBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
@@ -225,9 +337,13 @@ class _OfflineBadge extends StatelessWidget {
             color: colors.onSurfaceMuted,
           ),
           const SizedBox(width: 6),
-          Text(
-            'Offline-first',
-            style: AppTypography.labelSm.copyWith(color: colors.onSurface),
+          Flexible(
+            child: Text(
+              s.offlineFirst,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.labelSm.copyWith(color: colors.onSurface),
+            ),
           ),
         ],
       ),
@@ -241,16 +357,17 @@ class _TitleSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          'Step 1 of 1',
+          s.stepOneOfOne,
           style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'Set your cycle',
+          s.setYourCycle,
           style: AppTypography.headlineLg.copyWith(color: colors.onSurface),
         ),
       ],
@@ -272,12 +389,13 @@ class _MonthlyAllowanceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            'Monthly allowance',
+            s.monthlyAllowance,
             style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -287,7 +405,7 @@ class _MonthlyAllowanceCard extends StatelessWidget {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textInputAction: TextInputAction.done,
             autovalidateMode: AutovalidateMode.onUserInteraction,
-            validator: ExpenseValidator.monthlyBudget,
+            validator: s.validateMonthlyBudget,
             onFieldSubmitted: (_) => onSubmitted(),
             style: AppTypography.tabular(
               AppTypography.displayLgMobile.copyWith(color: colors.onSurface),
@@ -303,7 +421,7 @@ class _MonthlyAllowanceCard extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(
                 vertical: AppSpacing.xs,
               ),
-              prefixText: 'EGP ',
+              prefixText: s.egpInputPrefix,
               prefixStyle: AppTypography.headlineMd.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -321,7 +439,7 @@ class _MonthlyAllowanceCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            'Your daily spending target adjusts automatically each day.',
+            s.dailyTargetAutoAdjusts,
             style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
           ),
         ],
@@ -346,23 +464,23 @@ class _AllowanceDayCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Allowance day',
-                  style: AppTypography.titleMd.copyWith(
-                    color: colors.onSurface,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
               Text(
-                'Every ${_ordinal(selectedDay)}',
+                s.allowanceDay,
+                style: AppTypography.titleMd.copyWith(color: colors.onSurface),
+              ),
+              Text(
+                s.everyOrdinalDay(selectedDay),
                 style: AppTypography.bodySm.copyWith(
                   color: colors.onSurfaceMuted,
                 ),
@@ -383,17 +501,18 @@ class _AllowanceDayCard extends StatelessWidget {
             ],
           ),
           Divider(color: colors.glassBorder, height: AppSpacing.xl),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  'Or choose any day 1–28',
-                  style: AppTypography.bodySm.copyWith(
-                    color: colors.onSurfaceMuted,
-                  ),
+              Text(
+                s.orChooseAnyDay,
+                style: AppTypography.bodySm.copyWith(
+                  color: colors.onSurfaceMuted,
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
               _CustomDayButton(
                 selectedDay: selectedDay,
                 onTap: onOpenCustomPicker,
@@ -421,11 +540,12 @@ class _DayChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
     final borderRadius = BorderRadius.circular(AppRadius.pill);
     return Semantics(
       button: true,
       selected: selected,
-      label: 'Day $day',
+      label: s.dayNumber(day),
       child: Material(
         type: MaterialType.transparency,
         child: Ink(
@@ -473,6 +593,7 @@ class _CustomDayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final borderRadius = BorderRadius.circular(AppRadius.pill);
     return Material(
       type: MaterialType.transparency,
@@ -496,7 +617,7 @@ class _CustomDayButton extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    'Day $selectedDay',
+                    s.dayNumber(selectedDay),
                     style: AppTypography.labelLg.copyWith(
                       color: colors.onSurface,
                     ),
@@ -523,6 +644,7 @@ class _PrivacyNoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return GlassCard(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
@@ -538,7 +660,7 @@ class _PrivacyNoteCard extends StatelessWidget {
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Text(
-              'Everything stays on your phone. No account needed.',
+              s.privacyNote,
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -548,15 +670,4 @@ class _PrivacyNoteCard extends StatelessWidget {
       ),
     );
   }
-}
-
-String _ordinal(int day) {
-  final mod100 = day % 100;
-  if (mod100 >= 11 && mod100 <= 13) return '${day}th';
-  return switch (day % 10) {
-    1 => '${day}st',
-    2 => '${day}nd',
-    3 => '${day}rd',
-    _ => '${day}th',
-  };
 }

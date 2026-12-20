@@ -10,6 +10,9 @@ Future<int?> showAllowanceDaySheet(
   int minDay = 1,
   int maxDay = 28,
   bool useRootNavigator = false,
+  String title = 'Choose allowance day',
+  String? subtitle,
+  String Function(int day)? daySemanticsBuilder,
 }) {
   return showModalBottomSheet<int>(
     context: context,
@@ -20,6 +23,9 @@ Future<int?> showAllowanceDaySheet(
       selectedDay: selectedDay,
       minDay: minDay,
       maxDay: maxDay,
+      title: title,
+      subtitle: subtitle,
+      daySemanticsBuilder: daySemanticsBuilder,
     ),
   );
 }
@@ -31,11 +37,17 @@ class AllowanceDaySheet extends StatelessWidget {
     required this.selectedDay,
     this.minDay = 1,
     this.maxDay = 28,
+    this.title = 'Choose allowance day',
+    this.subtitle,
+    this.daySemanticsBuilder,
   });
 
   final int selectedDay;
   final int minDay;
   final int maxDay;
+  final String title;
+  final String? subtitle;
+  final String Function(int day)? daySemanticsBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -87,14 +99,15 @@ class AllowanceDaySheet extends StatelessWidget {
                     ),
                     const SizedBox(height: AppSpacing.md),
                     Text(
-                      'Choose allowance day',
+                      title,
                       style: AppTypography.titleMd.copyWith(
                         color: colors.onSurface,
                       ),
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
-                      'Pick any day from $minDay to $maxDay so every month has a reset date.',
+                      subtitle ??
+                          'Pick any day from $minDay to $maxDay so every month has a reset date.',
                       style: AppTypography.bodySm.copyWith(
                         color: colors.onSurfaceMuted,
                       ),
@@ -116,6 +129,8 @@ class AllowanceDaySheet extends StatelessWidget {
                         final day = days[index];
                         return _AllowanceDayTile(
                           day: day,
+                          semanticsLabel:
+                              daySemanticsBuilder?.call(day) ?? 'Day $day',
                           selected: day == selectedDay,
                           primaryColor: colorScheme.primary,
                           onPrimaryColor: colorScheme.onPrimary,
@@ -137,6 +152,7 @@ class AllowanceDaySheet extends StatelessWidget {
 class _AllowanceDayTile extends StatelessWidget {
   const _AllowanceDayTile({
     required this.day,
+    required this.semanticsLabel,
     required this.selected,
     required this.primaryColor,
     required this.onPrimaryColor,
@@ -144,6 +160,7 @@ class _AllowanceDayTile extends StatelessWidget {
   });
 
   final int day;
+  final String semanticsLabel;
   final bool selected;
   final Color primaryColor;
   final Color onPrimaryColor;
@@ -157,7 +174,7 @@ class _AllowanceDayTile extends StatelessWidget {
       button: true,
       selected: selected,
       excludeSemantics: true,
-      label: 'Day $day',
+      label: semanticsLabel,
       onTap: onTap,
       child: Material(
         type: MaterialType.transparency,

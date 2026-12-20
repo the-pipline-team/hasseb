@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'core/errors/app_exception.dart';
+import 'l10n/app_strings.dart';
+import 'models/app_settings.dart';
 import 'providers/initial_load_provider.dart';
+import 'providers/locale_provider.dart';
 import 'providers/theme_provider.dart';
 import 'providers/today_provider.dart';
 import 'router.dart';
@@ -39,36 +41,51 @@ class _HassebAppState extends ConsumerState<HassebApp>
     }
   }
 
+  static const List<Locale> _supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('ar'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeProvider);
+    final appLocale = ref.watch(localeProvider);
     final startup = ref.watch(initialLoadProvider);
     return startup.when(
       skipLoadingOnRefresh: false,
       loading: () => _buildGateApp(
-        themeMode,
-        const Center(
-          child: Padding(
-            padding: EdgeInsets.all(AppSpacing.xl),
-            child: LoadingView(message: 'Loading your data...'),
-          ),
-        ),
+        themeMode: themeMode,
+        appLocale: appLocale,
+        bodyBuilder: (context) {
+          final s = AppStrings.of(context);
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: LoadingView(message: s.loadingYourData),
+            ),
+          );
+        },
       ),
       error: (err, _) => _buildGateApp(
-        themeMode,
-        ErrorView(
-          message: AppException.friendlyMessage(
-            err,
-            fallback: 'Could not load your data.',
-          ),
-          onRetry: () => ref.read(initialLoadProvider.notifier).retry(),
-        ),
+        themeMode: themeMode,
+        appLocale: appLocale,
+        bodyBuilder: (context) {
+          final s = AppStrings.of(context);
+          return ErrorView(
+            message: s.friendlyError(err, fallback: s.couldNotLoadYourData),
+            retryLabel: s.tryAgain,
+            onRetry: () => ref.read(initialLoadProvider.notifier).retry(),
+          );
+        },
       ),
       data: (_) {
         final router = ref.watch(goRouterProvider);
         return MaterialApp.router(
           debugShowCheckedModeBanner: false,
-          title: 'Hasseb',
+          onGenerateTitle: (context) => AppStrings.of(context).appTitle,
+          locale: appLocale.toLocale(),
+          supportedLocales: _supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           routerConfig: router,
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
@@ -80,14 +97,23 @@ class _HassebAppState extends ConsumerState<HassebApp>
     );
   }
 
-  MaterialApp _buildGateApp(ThemeMode themeMode, Widget body) {
+  MaterialApp _buildGateApp({
+    required ThemeMode themeMode,
+    required AppLocale appLocale,
+    required WidgetBuilder bodyBuilder,
+  }) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Hasseb',
+      onGenerateTitle: (context) => AppStrings.of(context).appTitle,
+      locale: appLocale.toLocale(),
+      supportedLocales: _supportedLocales,
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: themeMode,
-      home: AtmosphericBackground(child: Scaffold(body: body)),
+      home: AtmosphericBackground(
+        child: Scaffold(body: Builder(builder: bodyBuilder)),
+      ),
     );
   }
 }

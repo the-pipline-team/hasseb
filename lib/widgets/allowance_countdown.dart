@@ -29,26 +29,70 @@ class AllowanceCountdown extends StatelessWidget {
         vertical: 10,
       ),
       decoration: AppGlass.nested(colors: colors, radius: AppRadius.md),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.bodySm.copyWith(
-                color: colors.onSurfaceMuted,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final stack = constraints.maxWidth < 260 && textScale > 1.35;
+          if (stack) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodySm.copyWith(
+                    color: colors.onSurfaceMuted,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    nextAllowanceDateText,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: AppTypography.labelLg.copyWith(
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodySm.copyWith(
+                    color: colors.onSurfaceMuted,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Text(
-            nextAllowanceDateText,
-            maxLines: 1,
-            softWrap: false,
-            style: AppTypography.labelLg.copyWith(color: colors.onSurface),
-          ),
-        ],
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                fit: FlexFit.loose,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Text(
+                    nextAllowanceDateText,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: AppTypography.labelLg.copyWith(
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

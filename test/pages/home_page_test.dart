@@ -142,6 +142,8 @@ Widget _buildTestApp({
   StartupNotifier? startupNotifier,
   DateTime Function()? clock,
   ThemeData? theme,
+  Locale? locale,
+  TextScaler? textScaler,
   GoRouter? router,
 }) {
   final effectiveRouter =
@@ -190,9 +192,23 @@ Widget _buildTestApp({
     ],
     child: MaterialApp.router(
       theme: theme ?? AppTheme.light,
+      locale: locale,
+      supportedLocales: const <Locale>[Locale('en'), Locale('ar')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: effectiveRouter,
-      builder: (context, child) =>
-          AtmosphericBackground(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) {
+        Widget wrapped = AtmosphericBackground(
+          child: child ?? const SizedBox.shrink(),
+        );
+        if (textScaler != null) {
+          final data = MediaQuery.of(context);
+          wrapped = MediaQuery(
+            data: data.copyWith(textScaler: textScaler),
+            child: wrapped,
+          );
+        }
+        return wrapped;
+      },
     ),
   );
 }
@@ -963,4 +979,71 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final (modeName, theme) in <(String, ThemeData)>[
+    ('Light', AppTheme.light),
+    ('Dark', AppTheme.dark),
+  ]) {
+    testWidgets(
+      'renders Arabic RTL copy, Arabic dates and categories with zero overflow at 320px and 2.0x text scale ($modeName)',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final todayExpense = Expense.egp(
+          id: 'ar-home-1',
+          title: 'كشري أبو طارق',
+          amount: 45,
+          category: ExpenseCategory.food,
+          wallet: Wallet.cash,
+          date: DateTime(2026, 12, 17, 13, 0),
+          savedAt: DateTime(2026, 12, 17, 13, 0),
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            theme: theme,
+            locale: const Locale('ar'),
+            textScaler: const TextScaler.linear(2.0),
+            settingsNotifier: _FakeSettingsNotifier(
+              AppSettings(
+                monthlyBudget: 3000,
+                allowanceDay: 20,
+                isOnboarded: true,
+                locale: AppLocale.ar,
+              ),
+            ),
+            expensesNotifier: _FakeExpensesNotifier(<Expense>[todayExpense]),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          Directionality.of(tester.element(find.byType(HomePage))),
+          TextDirection.rtl,
+        );
+        expect(find.text('اليوم'), findsOneWidget);
+        expect(find.text('الخميس، 17 ديسمبر'), findsOneWidget);
+        expect(find.text('المتاح للصرف الآن'), findsOneWidget);
+        expect(find.text('في الأمان'), findsOneWidget);
+        expect(find.text('الحد اليومي'), findsOneWidget);
+        expect(find.text('صُرف اليوم'), findsOneWidget);
+        expect(find.text('إضافة مصروف'), findsOneWidget);
+
+        // Scroll down to inspect today's expenses list at 320x568 + 2.0x scale.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -450));
+        await tester.pumpAndSettle();
+
+        expect(find.text('مصاريف اليوم'), findsOneWidget);
+        expect(find.text('كشري أبو طارق'), findsOneWidget);
+        expect(find.text('أكل · 13:00'), findsOneWidget);
+        expect(find.text('45.00 ج.م'), findsWidgets);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

@@ -85,6 +85,7 @@ Widget _buildTestApp({
   required ExpensesNotifier expensesNotifier,
   required String initialLocation,
   ThemeData? theme,
+  Locale? locale,
   TextScaler? textScaler,
   List<String>? pushedEditUris,
   GoRouter? router,
@@ -139,6 +140,9 @@ Widget _buildTestApp({
     overrides: [expensesProvider.overrideWith(() => expensesNotifier)],
     child: MaterialApp.router(
       theme: theme ?? AppTheme.light,
+      locale: locale,
+      supportedLocales: const <Locale>[Locale('en'), Locale('ar')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: effectiveRouter,
       builder: (context, child) {
         final content = child ?? const SizedBox.shrink();
@@ -657,5 +661,72 @@ void main() {
         expect(hero.tag, 'expense-icon-${stressExpense.id}');
       },
     );
+  });
+
+  group('ExpenseDetailsPage Arabic RTL', () {
+    for (final (modeName, theme) in <(String, ThemeData)>[
+      ('Light', AppTheme.light),
+      ('Dark', AppTheme.dark),
+    ]) {
+      testWidgets(
+        'renders Arabic receipt, foreign snapshot, LTR rate expression, and zero overflow at 320px and 2.0x text scale ($modeName)',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 568);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          final foreign = _foreignExpense(
+            id: 'ar-details-usd',
+            title: 'اشتراك كورس',
+            amount: 12.0,
+            currencyCode: 'USD',
+            rate: 50.0,
+            category: ExpenseCategory.studyMaterials,
+            wallet: Wallet.card,
+            date: DateTime(2026, 12, 18, 14, 30),
+            note: 'اشتراك سنوي للجامعة',
+          );
+
+          await tester.pumpWidget(
+            _buildTestApp(
+              expensesNotifier: _FakeExpensesNotifier(<Expense>[foreign]),
+              initialLocation: '/expenses/${foreign.id}',
+              theme: theme,
+              locale: const Locale('ar'),
+              textScaler: const TextScaler.linear(2.0),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            Directionality.of(tester.element(find.byType(ExpenseDetailsPage))),
+            TextDirection.rtl,
+          );
+          expect(find.text('تفاصيل المصروف'), findsOneWidget);
+          expect(find.text('اشتراك كورس'), findsOneWidget);
+          expect(find.text('أدوات دراسية'), findsOneWidget);
+          expect(find.text('المبلغ المحفوظ بالجنيه'), findsOneWidget);
+          expect(find.text('600.00 ج.م'), findsOneWidget);
+          expect(find.text('السعر المستخدم'), findsOneWidget);
+          expect(find.text('1 USD = EGP 50.00'), findsOneWidget);
+          expect(
+            Directionality.of(tester.element(find.text('1 USD = EGP 50.00'))),
+            TextDirection.ltr,
+          );
+          expect(find.text('توقيت السعر'), findsOneWidget);
+          expect(find.text('سعر مثبّت'), findsOneWidget);
+          expect(find.text('المحفظة'), findsOneWidget);
+          expect(find.text('كارت بنك'), findsOneWidget);
+          expect(find.text('التاريخ'), findsOneWidget);
+          expect(find.text('ملاحظة'), findsOneWidget);
+          expect(find.text('تعديل'), findsOneWidget);
+          expect(find.text('حذف'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   });
 }

@@ -11,6 +11,7 @@ import 'package:hasseb/core/constants/app_constants.dart';
 import 'package:hasseb/core/errors/app_exception.dart';
 import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/providers/initial_load_provider.dart';
+import 'package:hasseb/providers/locale_provider.dart';
 import 'package:hasseb/providers/settings_provider.dart';
 import 'package:hasseb/providers/theme_provider.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
@@ -210,5 +211,36 @@ void main() {
     c.read(initialLoadProvider.notifier).retry();
     expect((await c.read(initialLoadProvider.future)).hasWarnings, isFalse);
     expect((await reopened()).isOnboarded, isTrue);
+  });
+
+  test('locale: defaults to en, persists setLocale(ar) across cold restart, '
+      'and localeProvider only rebuilds on locale changes', () async {
+    await c.read(initialLoadProvider.future);
+    expect(c.read(localeProvider), AppLocale.en);
+
+    var localeChanges = 0;
+    var startupChanges = 0;
+    c.listen(localeProvider, (_, _) => localeChanges++);
+    c.listen(initialLoadProvider, (_, _) => startupChanges++);
+
+    await notifier().completeOnboarding(monthlyBudget: 3100, allowanceDay: 1);
+    await notifier().setThemeMode(AppThemeMode.dark);
+    expect(c.read(localeProvider), AppLocale.en);
+    expect(localeChanges, 0);
+
+    await notifier().setLocale(AppLocale.ar);
+    expect(c.read(localeProvider), AppLocale.ar);
+    expect(localeChanges, 1);
+    expect(startupChanges, 0);
+
+    final persisted = await reopened();
+    expect(persisted.locale, AppLocale.ar);
+    expect(persisted.isOnboarded, isTrue);
+    expect(persisted.themeMode, AppThemeMode.dark);
+
+    await notifier().setLocale(AppLocale.en);
+    expect(c.read(localeProvider), AppLocale.en);
+    expect(localeChanges, 2);
+    expect((await reopened()).locale, AppLocale.en);
   });
 }
