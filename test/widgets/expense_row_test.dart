@@ -150,4 +150,34 @@ void main() {
       expect(find.byTooltip('Delete'), findsOneWidget);
     },
   );
+
+  testWidgets('wraps leading icon in Hero only when iconHeroTag is provided', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(
+        const ExpenseRow(
+          title: 'Plain Coffee',
+          subtitle: 'Food · 08:30',
+          amountText: 'EGP 45.00',
+          icon: Icons.coffee_outlined,
+        ),
+      ),
+    );
+    expect(find.byType(Hero), findsNothing);
+
+    await tester.pumpWidget(
+      _wrap(
+        const ExpenseRow(
+          title: 'Hero Coffee',
+          subtitle: 'Food · 08:30',
+          amountText: 'EGP 45.00',
+          icon: Icons.coffee_outlined,
+          iconHeroTag: 'expense-icon-42',
+        ),
+      ),
+    );
+    final hero = tester.widget<Hero>(find.byType(Hero));
+    expect(hero.tag, 'expense-icon-42');
+  });
 }

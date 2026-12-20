@@ -11,17 +11,20 @@ class ScrollableStateWrapper extends StatelessWidget {
     required this.child,
     this.bottomClearance = 0,
     this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.manual,
+    this.physics,
   });
 
   final Widget child;
   final double bottomClearance;
   final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
+  final ScrollPhysics? physics;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
+          physics: physics,
           keyboardDismissBehavior: keyboardDismissBehavior,
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: constraints.maxHeight),

@@ -9,6 +9,7 @@ import 'package:hasseb/enums/wallet.dart';
 import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/models/currency_rate.dart';
 import 'package:hasseb/models/expense.dart';
+import 'package:hasseb/pages/expenses/expense_details_page.dart';
 import 'package:hasseb/pages/home/home_page.dart';
 import 'package:hasseb/providers/expenses_provider.dart';
 import 'package:hasseb/providers/initial_load_provider.dart';
@@ -30,9 +31,16 @@ class _FakeSettingsNotifier extends SettingsNotifier {
   _FakeSettingsNotifier(this._initial);
 
   final AppSettings _initial;
+  int loadCalls = 0;
 
   @override
   Future<AppSettings> build() async => _initial;
+
+  @override
+  Future<void> load() async {
+    loadCalls++;
+    await super.load();
+  }
 }
 
 class _LoadingExpensesNotifier extends ExpensesNotifier {
@@ -45,6 +53,8 @@ class _FakeExpensesNotifier extends ExpensesNotifier {
 
   List<Expense> _items;
   final Object? errorToThrow;
+  Object? loadError;
+  int loadCalls = 0;
   Completer<void>? deleteGate;
   final List<Expense> added = <Expense>[];
   final List<String> deletedIds = <String>[];
@@ -54,6 +64,13 @@ class _FakeExpensesNotifier extends ExpensesNotifier {
   Future<List<Expense>> build() async {
     if (errorToThrow != null) throw errorToThrow!;
     return List<Expense>.unmodifiable(_items);
+  }
+
+  @override
+  Future<void> load() async {
+    loadCalls++;
+    if (loadError != null) throw loadError!;
+    await super.load();
   }
 
   @override
@@ -123,6 +140,7 @@ Widget _buildTestApp({
   required SettingsNotifier settingsNotifier,
   required ExpensesNotifier expensesNotifier,
   StartupNotifier? startupNotifier,
+  DateTime Function()? clock,
   ThemeData? theme,
   GoRouter? router,
 }) {
@@ -163,7 +181,7 @@ Widget _buildTestApp({
 
   return ProviderScope(
     overrides: [
-      clockProvider.overrideWithValue(() => _fixedNow),
+      clockProvider.overrideWithValue(clock ?? () => _fixedNow),
       settingsProvider.overrideWith(() => settingsNotifier),
       expensesProvider.overrideWith(() => expensesNotifier),
       initialLoadProvider.overrideWith(
@@ -816,6 +834,133 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller?.text,
         'Coffee 10 USD',
       );
+    },
+  );
+
+  testWidgets(
+    'pull-to-refresh reloads today, settings, and expenses even when list is empty, and handles AppException via SnackBar',
+    (tester) async {
+      var currentTime = DateTime(2026, 12, 17, 14, 30);
+      final settingsNotifier = _FakeSettingsNotifier(
+        AppSettings(monthlyBudget: 3000, allowanceDay: 20, isOnboarded: true),
+      );
+      final expensesNotifier = _FakeExpensesNotifier(const <Expense>[]);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          settingsNotifier: settingsNotifier,
+          expensesNotifier: expensesNotifier,
+          clock: () => currentTime,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Thu, Dec 17'), findsOneWidget);
+      expect(find.byType(RefreshIndicator), findsOneWidget);
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
+      );
+      expect(scrollView.physics, isA<AlwaysScrollableScrollPhysics>());
+
+      // Advance clock to next day and pull to refresh.
+      currentTime = DateTime(2026, 12, 18, 9, 0);
+      await tester.fling(
+        find.byType(CustomScrollView),
+        const Offset(0, 400),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(settingsNotifier.loadCalls, 1);
+      expect(expensesNotifier.loadCalls, 1);
+      expect(find.text('Fri, Dec 18'), findsOneWidget);
+
+      // Simulate storage reload error on next pull-to-refresh.
+      expensesNotifier.loadError = const AppException(
+        AppErrorCode.storageRead,
+        'Storage unavailable',
+      );
+      await tester.fling(
+        find.byType(CustomScrollView),
+        const Offset(0, 400),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(expensesNotifier.loadCalls, 2);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ExpenseRow has matching Hero tag and animates cleanly to ExpenseDetailsPage across ShellRoute',
+    (tester) async {
+      final expense = Expense.egp(
+        id: 'hero-1',
+        title: 'Koshary',
+        amount: 45,
+        category: ExpenseCategory.food,
+        wallet: Wallet.cash,
+        date: DateTime(2026, 12, 17, 13, 0),
+        savedAt: DateTime(2026, 12, 17, 13, 0),
+      );
+      final router = GoRouter(
+        initialLocation: AppRoutes.home,
+        routes: <RouteBase>[
+          ShellRoute(
+            builder: (context, state, child) => child,
+            routes: <RouteBase>[
+              GoRoute(
+                path: AppRoutes.home,
+                builder: (context, state) => const HomePage(),
+              ),
+            ],
+          ),
+          GoRoute(
+            path: AppRoutes.expenseDetails,
+            builder: (context, state) =>
+                ExpenseDetailsPage(expenseId: state.pathParameters['id'] ?? ''),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        _buildTestApp(
+          router: router,
+          settingsNotifier: _FakeSettingsNotifier(
+            AppSettings(
+              monthlyBudget: 3000,
+              allowanceDay: 20,
+              isOnboarded: true,
+            ),
+          ),
+          expensesNotifier: _FakeExpensesNotifier(<Expense>[expense]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final homeHero = tester.widget<Hero>(
+        find.descendant(
+          of: find.byType(ExpenseRow),
+          matching: find.byType(Hero),
+        ),
+      );
+      expect(homeHero.tag, 'expense-icon-hero-1');
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Koshary'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ExpenseDetailsPage), findsOneWidget);
+      final detailsHero = tester.widget<Hero>(find.byType(Hero));
+      expect(detailsHero.tag, 'expense-icon-hero-1');
+      expect(tester.takeException(), isNull);
     },
   );
 }

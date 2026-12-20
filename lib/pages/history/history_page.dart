@@ -16,6 +16,7 @@ import '../../providers/expenses_provider.dart';
 import '../../providers/history_filter_provider.dart';
 import '../../providers/history_providers.dart';
 import '../../providers/p2_sources.dart';
+import '../../providers/settings_provider.dart';
 import '../../providers/today_provider.dart';
 import '../../router.dart';
 import '../../theme/theme.dart';
@@ -88,6 +89,35 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
 
   void _retryLoad() {
     ref.invalidate(expensesProvider);
+  }
+
+  Future<void> _handleRefresh() async {
+    try {
+      await Future.wait<void>(<Future<void>>[
+        ref.read(settingsProvider.notifier).load(),
+        ref.read(expensesProvider.notifier).load(),
+      ]);
+    } on AppException catch (error) {
+      if (!mounted) return;
+      _presentSnackBar(
+        ScaffoldMessenger.of(context),
+        message: AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh your expenses.',
+        ),
+        margin: _snackBarMargin(context),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _presentSnackBar(
+        ScaffoldMessenger.of(context),
+        message: AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh your expenses.',
+        ),
+        margin: _snackBarMargin(context),
+      );
+    }
   }
 
   Future<void> _deleteExpense(Expense expense) async {
@@ -381,23 +411,30 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
             child: header,
           ),
           Expanded(
-            child: ScrollableStateWrapper(
-              bottomClearance: navClearance,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: EmptyView(
-                icon: Icons.receipt_long_outlined,
-                title: isCurrentMonth
-                    ? 'No expenses this month'
-                    : 'No expenses in $fullMonthLabel',
-                subtitle: isCurrentMonth
-                    ? 'Log an expense to start tracking your spending history.'
-                    : 'Nothing was recorded during this month.',
-                actionLabel: isCurrentMonth
-                    ? 'Add expense'
-                    : 'Back to current month',
-                onAction: isCurrentMonth
-                    ? () => context.push(AppRoutes.addExpense)
-                    : () => _jumpToCurrentMonth(today),
+            child: RefreshIndicator(
+              color: Theme.of(context).colorScheme.primary,
+              backgroundColor: context.colors.surface,
+              onRefresh: _handleRefresh,
+              child: ScrollableStateWrapper(
+                physics: const AlwaysScrollableScrollPhysics(),
+                bottomClearance: navClearance,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                child: EmptyView(
+                  icon: Icons.receipt_long_outlined,
+                  title: isCurrentMonth
+                      ? 'No expenses this month'
+                      : 'No expenses in $fullMonthLabel',
+                  subtitle: isCurrentMonth
+                      ? 'Log an expense to start tracking your spending history.'
+                      : 'Nothing was recorded during this month.',
+                  actionLabel: isCurrentMonth
+                      ? 'Add expense'
+                      : 'Back to current month',
+                  onAction: isCurrentMonth
+                      ? () => context.push(AppRoutes.addExpense)
+                      : () => _jumpToCurrentMonth(today),
+                ),
               ),
             ),
           ),
@@ -422,118 +459,125 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
     final filteredTotalPiastres = _sumPiastres(filtered);
     final entries = _buildGroupedEntries(filtered, today);
 
-    return CustomScrollView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: <Widget>[
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            horizontalPadding,
-            AppSpacing.md,
-            horizontalPadding,
-            0,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                header,
-                const SizedBox(height: AppSpacing.md),
-                _SearchBar(
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  hasText: filter.query.isNotEmpty,
-                  onChanged: _onSearchChanged,
-                  onClear: _clearSearch,
-                ),
-                const SizedBox(height: AppSpacing.sm),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: _CategoryFilterStrip(
-            selectedCategory: filter.category,
-            onSelect: _selectCategory,
-          ),
-        ),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            horizontalPadding,
-            AppSpacing.sm,
-            horizontalPadding,
-            AppSpacing.md,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: _SummaryStrip(
-              totalPiastres: filteredTotalPiastres,
-              count: filtered.length,
-              hasActiveFilter: hasActiveFilter,
-              onClearFilters: _clearFilters,
-            ),
-          ),
-        ),
-        if (filtered.isEmpty)
+    return RefreshIndicator(
+      color: Theme.of(context).colorScheme.primary,
+      backgroundColor: context.colors.surface,
+      onRefresh: _handleRefresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: <Widget>[
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              AppSpacing.md,
+              horizontalPadding,
+              0,
+            ),
             sliver: SliverToBoxAdapter(
-              child: EmptyView(
-                icon: Icons.search_off_rounded,
-                title: 'No matching expenses',
-                subtitle:
-                    'Try a different keyword or clear your active filters.',
-                actionLabel: 'Clear filters',
-                onAction: _clearFilters,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  header,
+                  const SizedBox(height: AppSpacing.md),
+                  _SearchBar(
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    hasText: filter.query.isNotEmpty,
+                    onChanged: _onSearchChanged,
+                    onClear: _clearSearch,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
               ),
             ),
-          )
-        else
-          SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-            sliver: SliverList.builder(
-              itemCount: entries.length,
-              itemBuilder: (context, index) {
-                final entry = entries[index];
-                return switch (entry) {
-                  _DayHeaderEntry() => Padding(
-                    padding: EdgeInsets.only(
-                      top: entry.isFirstGroup ? 0 : AppSpacing.md,
-                      bottom: AppSpacing.sm,
-                    ),
-                    child: _DayHeaderPill(
-                      label: entry.label,
-                      totalPiastres: entry.totalPiastres,
-                    ),
-                  ),
-                  _ExpenseEntry() => Padding(
-                    padding: EdgeInsets.only(
-                      bottom: entry.isLastInGroup ? 0 : AppSpacing.sm,
-                    ),
-                    child: ExpenseRow(
-                      title: entry.expense.title,
-                      subtitle: _expenseSubtitle(entry.expense),
-                      amountText: EgpFormatter.egp(entry.expense.amountInEgp),
-                      secondaryAmountText: entry.expense.isEgp
-                          ? null
-                          : EgpFormatter.money(
-                              entry.expense.amount,
-                              entry.expense.currencyCode,
-                            ),
-                      icon: categoryIcon(entry.expense.category),
-                      onTap: () => context.push(
-                        AppRoutes.expenseDetails.replaceFirst(
-                          ':id',
-                          Uri.encodeComponent(entry.expense.id),
-                        ),
-                      ),
-                      onDelete: () => _deleteExpense(entry.expense),
-                    ),
-                  ),
-                };
-              },
+          ),
+          SliverToBoxAdapter(
+            child: _CategoryFilterStrip(
+              selectedCategory: filter.category,
+              onSelect: _selectCategory,
             ),
           ),
-        SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
-      ],
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              AppSpacing.sm,
+              horizontalPadding,
+              AppSpacing.md,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: _SummaryStrip(
+                totalPiastres: filteredTotalPiastres,
+                count: filtered.length,
+                hasActiveFilter: hasActiveFilter,
+                onClearFilters: _clearFilters,
+              ),
+            ),
+          ),
+          if (filtered.isEmpty)
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              sliver: SliverToBoxAdapter(
+                child: EmptyView(
+                  icon: Icons.search_off_rounded,
+                  title: 'No matching expenses',
+                  subtitle:
+                      'Try a different keyword or clear your active filters.',
+                  actionLabel: 'Clear filters',
+                  onAction: _clearFilters,
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              sliver: SliverList.builder(
+                itemCount: entries.length,
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  return switch (entry) {
+                    _DayHeaderEntry() => Padding(
+                      padding: EdgeInsets.only(
+                        top: entry.isFirstGroup ? 0 : AppSpacing.md,
+                        bottom: AppSpacing.sm,
+                      ),
+                      child: _DayHeaderPill(
+                        label: entry.label,
+                        totalPiastres: entry.totalPiastres,
+                      ),
+                    ),
+                    _ExpenseEntry() => Padding(
+                      padding: EdgeInsets.only(
+                        bottom: entry.isLastInGroup ? 0 : AppSpacing.sm,
+                      ),
+                      child: ExpenseRow(
+                        title: entry.expense.title,
+                        subtitle: _expenseSubtitle(entry.expense),
+                        amountText: EgpFormatter.egp(entry.expense.amountInEgp),
+                        secondaryAmountText: entry.expense.isEgp
+                            ? null
+                            : EgpFormatter.money(
+                                entry.expense.amount,
+                                entry.expense.currencyCode,
+                              ),
+                        icon: categoryIcon(entry.expense.category),
+                        iconHeroTag: 'expense-icon-${entry.expense.id}',
+                        onTap: () => context.push(
+                          AppRoutes.expenseDetails.replaceFirst(
+                            ':id',
+                            Uri.encodeComponent(entry.expense.id),
+                          ),
+                        ),
+                        onDelete: () => _deleteExpense(entry.expense),
+                      ),
+                    ),
+                  };
+                },
+              ),
+            ),
+          SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
+        ],
+      ),
     );
   }
 }
@@ -866,20 +910,22 @@ class _CategoryChip extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Ink(
-          decoration: decoration,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        decoration: decoration,
+        child: Material(
+          type: MaterialType.transparency,
           child: InkWell(
             onTap: onTap,
             borderRadius: borderRadius,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
                 style: AppTypography.labelLg.copyWith(color: textColor),
+                child: Text(label, maxLines: 1, softWrap: false),
               ),
             ),
           ),

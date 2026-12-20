@@ -5,6 +5,7 @@ import 'package:hasseb/theme/theme.dart';
 import 'package:hasseb/widgets/allowance_countdown.dart';
 import 'package:hasseb/widgets/atmospheric_background.dart';
 import 'package:hasseb/widgets/daily_limit_card.dart';
+import 'package:hasseb/widgets/floating_nav_bar.dart';
 import 'package:hasseb/widgets/pill_button.dart';
 import 'package:hasseb/widgets/quick_add_field.dart';
 import 'package:material_ui/material_ui.dart';
@@ -155,6 +156,160 @@ void main() {
         expect(labelWidget.maxLines, 2);
         expect(labelWidget.softWrap, isTrue);
         expect(labelWidget.overflow, isNot(TextOverflow.ellipsis));
+      },
+    );
+
+    for (final (modeName, theme) in <(String, ThemeData)>[
+      ('Light', AppTheme.light),
+      ('Dark', AppTheme.dark),
+    ]) {
+      testWidgets(
+        'animates availableText, status pill, and cycleProgress with zero overflow at 320px + 2.0x text scale in $modeName mode',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 640);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          Widget buildCard({
+            required String availableText,
+            required String statusLabel,
+            required DailyLimitTone tone,
+            required double cycleProgress,
+          }) {
+            return MaterialApp(
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2.0)),
+                child: child!,
+              ),
+              home: AtmosphericBackground(
+                child: Scaffold(
+                  body: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: DailyLimitCard(
+                      availableText: availableText,
+                      statusLabel: statusLabel,
+                      tone: tone,
+                      dailyTargetText: 'EGP 100.00',
+                      spentTodayText: 'EGP 25.00',
+                      onAddExpense: () {},
+                      remainingCycleText: 'EGP 1,800 / 3,000 · 12 days left',
+                      cycleProgress: cycleProgress,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          await tester.pumpWidget(
+            buildCard(
+              availableText: 'EGP 120.00',
+              statusLabel: 'On track',
+              tone: DailyLimitTone.onTrack,
+              cycleProgress: 0.20,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(AnimatedSwitcher), findsNWidgets(2));
+          expect(
+            find.byKey(const ValueKey<String>('EGP 120.00')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey<String>('On track')),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .value,
+            closeTo(0.20, 0.001),
+          );
+          expect(tester.takeException(), isNull);
+
+          // Update state and verify smooth mid-animation and settled values.
+          await tester.pumpWidget(
+            buildCard(
+              availableText: '-EGP 12,345.67',
+              statusLabel: 'Over budget',
+              tone: DailyLimitTone.overBudget,
+              cycleProgress: 0.85,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 120));
+
+          final midProgress = tester
+              .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator),
+              )
+              .value!;
+          expect(midProgress, greaterThan(0.20));
+          expect(midProgress, lessThan(0.85));
+          expect(tester.takeException(), isNull);
+
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const ValueKey<String>('-EGP 12,345.67')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey<String>('Over budget')),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .value,
+            closeTo(0.85, 0.001),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
+
+  group('FloatingNavBar', () {
+    testWidgets(
+      'animates active tab pill with AnimatedContainer and settles cleanly',
+      (tester) async {
+        var activeIndex = 0;
+        const items = <FloatingNavItem>[
+          FloatingNavItem(icon: Icons.home_outlined, label: 'Home'),
+          FloatingNavItem(icon: Icons.receipt_long_outlined, label: 'History'),
+          FloatingNavItem(icon: Icons.settings_outlined, label: 'Settings'),
+        ];
+
+        await tester.pumpWidget(
+          _wrap(
+            StatefulBuilder(
+              builder: (context, setState) => FloatingNavBar(
+                items: items,
+                currentIndex: activeIndex,
+                onTap: (index) => setState(() => activeIndex = index),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AnimatedContainer), findsNWidgets(3));
+        await tester.tap(find.bySemanticsLabel('History'));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+
+        expect(activeIndex, 1);
+        expect(tester.takeException(), isNull);
       },
     );
   });

@@ -189,6 +189,32 @@ class _HomePageState extends ConsumerState<HomePage> {
     ref.invalidate(settingsProvider);
   }
 
+  Future<void> _handleRefresh() async {
+    ref.read(todayProvider.notifier).refresh();
+    try {
+      await Future.wait<void>(<Future<void>>[
+        ref.read(settingsProvider.notifier).load(),
+        ref.read(expensesProvider.notifier).load(),
+      ]);
+    } on AppException catch (error) {
+      if (!mounted) return;
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh your budget.',
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showSnackBar(
+        AppException.friendlyMessage(
+          error,
+          fallback: 'Could not refresh your budget.',
+        ),
+      );
+    }
+  }
+
   double _quickAddBottomOffset(BuildContext context) {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return keyboardOpen
@@ -435,109 +461,118 @@ class _HomePageState extends ConsumerState<HomePage> {
         : 0.0;
     final nextDate = nextAllowanceDate(today, settings.allowanceDay);
 
-    return CustomScrollView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: <Widget>[
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            horizontalPadding,
-            AppSpacing.md,
-            horizontalPadding,
-            0,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                _HomeHeader(
-                  dateText: _headerDateFormat.format(today),
-                  usageRatio: usageRatio,
-                  isOverBudget: isOverBudget,
-                  onOpenSettings: () => context.go(AppRoutes.settings),
-                ),
-                if (warnings.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: AppSpacing.md),
-                  _StartupWarningsBanner(
-                    warnings: warnings,
-                    isDismissing: _isDismissingWarnings,
-                    onDismiss: _dismissWarnings,
-                  ),
-                ],
-                const SizedBox(height: AppSpacing.lg),
-                DailyLimitCard(
-                  availableText: EgpFormatter.egp(dailyLimit.availableNow),
-                  statusLabel: statusLabel,
-                  tone: tone,
-                  dailyTargetText: EgpFormatter.egp(dailyLimit.dailyTarget),
-                  spentTodayText: EgpFormatter.egp(dailyLimit.spentToday),
-                  onAddExpense: () => context.push(AppRoutes.addExpense),
-                  remainingCycleText: remainingCycleText,
-                  cycleProgress: cycleProgress,
-                  footer: AllowanceCountdown(
-                    daysLeft: daysLeft,
-                    nextAllowanceDateText: _allowanceDateFormat.format(
-                      nextDate,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xl),
-                _SectionHeader(onViewAll: () => context.go(AppRoutes.history)),
-                const SizedBox(height: AppSpacing.sm),
-              ],
-            ),
-          ),
-        ),
-        if (todayExpenses.isEmpty)
+    return RefreshIndicator(
+      color: Theme.of(context).colorScheme.primary,
+      backgroundColor: context.colors.surface,
+      onRefresh: _handleRefresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: <Widget>[
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              AppSpacing.md,
+              horizontalPadding,
+              0,
+            ),
             sliver: SliverToBoxAdapter(
-              child: EmptyView(
-                icon: Icons.receipt_long_outlined,
-                title: 'No expenses today',
-                subtitle: 'Log your first expense to keep your daily target accurate.',
-                actionLabel: 'Add expense',
-                onAction: () => context.push(AppRoutes.addExpense),
-              ),
-            ),
-          )
-        else
-          SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-            sliver: SliverList.builder(
-              itemCount: todayExpenses.length,
-              itemBuilder: (context, index) {
-                final expense = todayExpenses[index];
-                return Padding(
-                  padding: EdgeInsets.only(
-                    bottom: index < todayExpenses.length - 1
-                        ? AppSpacing.sm
-                        : 0,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _HomeHeader(
+                    dateText: _headerDateFormat.format(today),
+                    usageRatio: usageRatio,
+                    isOverBudget: isOverBudget,
+                    onOpenSettings: () => context.go(AppRoutes.settings),
                   ),
-                  child: ExpenseRow(
-                    title: expense.title,
-                    subtitle: _expenseSubtitle(expense),
-                    amountText: EgpFormatter.egp(expense.amountInEgp),
-                    secondaryAmountText: expense.isEgp
-                        ? null
-                        : EgpFormatter.money(
-                            expense.amount,
-                            expense.currencyCode,
-                          ),
-                    icon: categoryIcon(expense.category),
-                    onTap: () => context.push(
-                      AppRoutes.expenseDetails.replaceFirst(
-                        ':id',
-                        Uri.encodeComponent(expense.id),
+                  if (warnings.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: AppSpacing.md),
+                    _StartupWarningsBanner(
+                      warnings: warnings,
+                      isDismissing: _isDismissingWarnings,
+                      onDismiss: _dismissWarnings,
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.lg),
+                  DailyLimitCard(
+                    availableText: EgpFormatter.egp(dailyLimit.availableNow),
+                    statusLabel: statusLabel,
+                    tone: tone,
+                    dailyTargetText: EgpFormatter.egp(dailyLimit.dailyTarget),
+                    spentTodayText: EgpFormatter.egp(dailyLimit.spentToday),
+                    onAddExpense: () => context.push(AppRoutes.addExpense),
+                    remainingCycleText: remainingCycleText,
+                    cycleProgress: cycleProgress,
+                    footer: AllowanceCountdown(
+                      daysLeft: daysLeft,
+                      nextAllowanceDateText: _allowanceDateFormat.format(
+                        nextDate,
                       ),
                     ),
-                    onDelete: () => _deleteExpense(expense),
                   ),
-                );
-              },
+                  const SizedBox(height: AppSpacing.xl),
+                  _SectionHeader(
+                    onViewAll: () => context.go(AppRoutes.history),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
+              ),
             ),
           ),
-        SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
-      ],
+          if (todayExpenses.isEmpty)
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              sliver: SliverToBoxAdapter(
+                child: EmptyView(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'No expenses today',
+                  subtitle: 'Log your first expense to keep your daily target accurate.',
+                  actionLabel: 'Add expense',
+                  onAction: () => context.push(AppRoutes.addExpense),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              sliver: SliverList.builder(
+                itemCount: todayExpenses.length,
+                itemBuilder: (context, index) {
+                  final expense = todayExpenses[index];
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      bottom: index < todayExpenses.length - 1
+                          ? AppSpacing.sm
+                          : 0,
+                    ),
+                    child: ExpenseRow(
+                      title: expense.title,
+                      subtitle: _expenseSubtitle(expense),
+                      amountText: EgpFormatter.egp(expense.amountInEgp),
+                      secondaryAmountText: expense.isEgp
+                          ? null
+                          : EgpFormatter.money(
+                              expense.amount,
+                              expense.currencyCode,
+                            ),
+                      icon: categoryIcon(expense.category),
+                      iconHeroTag: 'expense-icon-${expense.id}',
+                      onTap: () => context.push(
+                        AppRoutes.expenseDetails.replaceFirst(
+                          ':id',
+                          Uri.encodeComponent(expense.id),
+                        ),
+                      ),
+                      onDelete: () => _deleteExpense(expense),
+                    ),
+                  );
+                },
+              ),
+            ),
+          SliverToBoxAdapter(child: SizedBox(height: scrollBottomPadding)),
+        ],
+      ),
     );
   }
 }

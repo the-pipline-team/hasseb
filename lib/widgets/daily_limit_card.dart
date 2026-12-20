@@ -54,19 +54,39 @@ class DailyLimitCard extends StatelessWidget {
             children: <Widget>[
               _CardTopRow(statusLabel: statusLabel, tone: tone),
               const SizedBox(height: AppSpacing.sm),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  availableText,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: AppTypography.tabular(AppTypography.displayLgMobile)
-                      .copyWith(
-                        color: tone == DailyLimitTone.overBudget
-                            ? colors.coralText
-                            : colors.onSurface,
-                      ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  alignment: Alignment.centerLeft,
+                  children: <Widget>[...previousChildren, ?currentChild],
+                ),
+                transitionBuilder: (child, animation) {
+                  final slide = Tween<Offset>(
+                    begin: const Offset(0, 0.14),
+                    end: Offset.zero,
+                  ).animate(animation);
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(position: slide, child: child),
+                  );
+                },
+                child: FittedBox(
+                  key: ValueKey<String>(availableText),
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    availableText,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: AppTypography.tabular(AppTypography.displayLgMobile)
+                        .copyWith(
+                          color: tone == DailyLimitTone.overBudget
+                              ? colors.coralText
+                              : colors.onSurface,
+                        ),
+                  ),
                 ),
               ),
               Divider(color: colors.glassBorder, height: AppSpacing.xl),
@@ -130,25 +150,58 @@ class _CardTopRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: Text(
-            'Available to spend now',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stack = constraints.maxWidth < 260 && textScale > 1.35;
+        final labelWidget = Text(
+          'Available to spend now',
+          maxLines: stack ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
+        );
+        final statusSwitcher = AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: stack ? Alignment.centerLeft : Alignment.centerRight,
+            children: <Widget>[...previousChildren, ?currentChild],
           ),
-        ),
-        const SizedBox(width: AppSpacing.sm),
-        _StatusPill(label: statusLabel, tone: tone),
-      ],
+          child: _StatusPill(
+            key: ValueKey<String>(statusLabel),
+            label: statusLabel,
+            tone: tone,
+          ),
+        );
+
+        if (stack) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              labelWidget,
+              const SizedBox(height: AppSpacing.xs),
+              statusSwitcher,
+            ],
+          );
+        }
+
+        return Row(
+          children: <Widget>[
+            Expanded(child: labelWidget),
+            const SizedBox(width: AppSpacing.sm),
+            Flexible(fit: FlexFit.loose, child: statusSwitcher),
+          ],
+        );
+      },
     );
   }
 }
 
 class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label, required this.tone});
+  const _StatusPill({super.key, required this.label, required this.tone});
 
   final String label;
   final DailyLimitTone tone;
@@ -189,22 +242,28 @@ class _StatusPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadius.pill),
         border: Border.all(color: border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            maxLines: 1,
-            softWrap: false,
-            style: AppTypography.labelSm.copyWith(color: textColor),
-          ),
-        ],
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: AppTypography.labelSm.copyWith(color: textColor),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -316,14 +375,14 @@ class _CycleProgressDeck extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: progress),
-            duration: AppTheme.ringDraw,
-            curve: AppTheme.easeOut,
+            tween: Tween<double>(end: progress.clamp(0.0, 1.0)),
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeOutCubic,
             builder: (context, value, _) {
               return ClipRRect(
                 borderRadius: BorderRadius.circular(AppRadius.pill),
                 child: LinearProgressIndicator(
-                  value: value,
+                  value: value.clamp(0.0, 1.0),
                   minHeight: 6,
                   backgroundColor: colors.track,
                   valueColor: AlwaysStoppedAnimation<Color>(fillColor),

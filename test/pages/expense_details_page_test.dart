@@ -641,5 +641,21 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      'wraps receipt category icon badge in Hero with expense-icon tag',
+      (tester) async {
+        await tester.pumpWidget(
+          _buildTestApp(
+            expensesNotifier: _FakeExpensesNotifier(<Expense>[stressExpense]),
+            initialLocation: '/expenses/${stressExpense.id}',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final hero = tester.widget<Hero>(find.byType(Hero));
+        expect(hero.tag, 'expense-icon-${stressExpense.id}');
+      },
+    );
   });
 }
