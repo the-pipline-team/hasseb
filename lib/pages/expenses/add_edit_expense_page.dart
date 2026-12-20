@@ -1,15 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/errors/app_exception.dart';
 import '../../core/formatters/egp_formatter.dart';
 import '../../core/utils/date_cycle_utils.dart';
 import '../../core/utils/expense_id_generator.dart';
 import '../../core/validators/expense_validator.dart';
 import '../../enums/category.dart';
 import '../../enums/wallet.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/expense.dart';
 import '../../providers/currency_provider.dart';
 import '../../providers/expenses_provider.dart';
@@ -22,8 +21,6 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/pill_button.dart';
 import '../../widgets/state_widgets.dart';
 import '../shared/expense_ui_helpers.dart';
-
-final DateFormat _dateChipFormat = DateFormat('EEE, MMM d', 'en_US');
 
 /// Full-screen Add / Edit Expense form wired to P1/P2/P3 providers.
 ///
@@ -217,27 +214,29 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
       context: context,
       builder: (dialogContext) {
         final colors = dialogContext.colors;
+        final s = AppStrings.of(dialogContext);
         return AlertDialog(
           backgroundColor: colors.surface,
           title: Text(
-            'Check device clock',
+            s.checkDeviceClockTitle,
             style: AppTypography.titleMd.copyWith(color: colors.onSurface),
           ),
           content: Text(
-            'The live ${quote.rate.currencyCode} rate is timestamped '
-            '${EgpFormatter.formatRateTimestamp(quote.rate.timestamp)}, which is ahead of '
-            'your device clock. Save using 1 ${quote.rate.currencyCode} = '
-            '${EgpFormatter.formatRate(quote.rate.rate)} EGP anyway?',
+            s.checkDeviceClockBody(
+              currencyCode: quote.rate.currencyCode,
+              timestamp: s.formatRateTimestamp(quote.rate.timestamp),
+              rateText: EgpFormatter.formatRate(quote.rate.rate),
+            ),
             style: AppTypography.bodyMd.copyWith(color: colors.onSurfaceMuted),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: Text(s.cancel),
             ),
             ElevatedButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Use rate'),
+              child: Text(s.useRate),
             ),
           ],
         );
@@ -334,8 +333,9 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
 
         await ref.read(expensesProvider.notifier).add(expense);
         if (!mounted) return;
+        final s = AppStrings.of(context);
         _showSnackBar(
-          'Saved "${expense.title}" (${EgpFormatter.egp(expense.amountInEgp)})',
+          s.savedExpenseSnack(expense.title, s.formatEgp(expense.amountInEgp)),
         );
         _safeBack();
         return;
@@ -396,15 +396,13 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
 
       await ref.read(expensesProvider.notifier).edit(updated);
       if (!mounted) return;
-      _showSnackBar('Updated "${updated.title}"');
+      _showSnackBar(AppStrings.of(context).updatedExpenseSnack(updated.title));
       _safeBack();
     } catch (error) {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not save expense. Please try again.',
-        ),
+        s.friendlyError(error, fallback: s.couldNotSaveExpenseRetry),
       );
     } finally {
       if (mounted) {
@@ -421,6 +419,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final today = ref.watch(todayProvider);
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPadding = screenWidth < 360
@@ -433,10 +432,10 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
           (!expensesAsync.hasValue || expensesAsync.hasError)) {
         return _buildScaffoldShell(
           horizontalPadding: horizontalPadding,
-          body: const ScrollableStateWrapper(
+          body: ScrollableStateWrapper(
             child: Padding(
-              padding: EdgeInsets.all(AppSpacing.xl),
-              child: LoadingView(message: 'Loading expense...'),
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: LoadingView(message: s.loadingExpense),
             ),
           ),
         );
@@ -446,10 +445,11 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
           horizontalPadding: horizontalPadding,
           body: ScrollableStateWrapper(
             child: ErrorView(
-              message: AppException.friendlyMessage(
+              message: s.friendlyError(
                 expensesAsync.error!,
-                fallback: 'Could not load expense.',
+                fallback: s.couldNotLoadExpense,
               ),
+              retryLabel: s.tryAgain,
               onRetry: () => ref.invalidate(expensesProvider),
             ),
           ),
@@ -465,9 +465,9 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
           body: ScrollableStateWrapper(
             child: EmptyView(
               icon: Icons.receipt_long_outlined,
-              title: 'Expense not found',
-              subtitle: 'It may have been deleted.',
-              actionLabel: 'Go back',
+              title: s.expenseNotFound,
+              subtitle: s.mayHaveBeenDeleted,
+              actionLabel: s.goBack,
               onAction: _safeBack,
             ),
           ),
@@ -490,7 +490,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
       for (final category in ExpenseCategory.values)
         CategoryPickerItem(
           id: category.jsonValue,
-          label: category.label,
+          label: s.categoryLabel(category),
           icon: categoryIcon(category),
         ),
     ];
@@ -529,7 +529,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                       onAmountSubmitted: () => _titleFocusNode.requestFocus(),
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    _SectionLabel(label: 'Title'),
+                    _SectionLabel(label: s.titleLabel),
                     const SizedBox(height: AppSpacing.sm),
                     TextFormField(
                       controller: _titleController,
@@ -537,18 +537,18 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                       enabled: !_isSaving,
                       textCapitalization: TextCapitalization.sentences,
                       textInputAction: TextInputAction.next,
-                      validator: ExpenseValidator.title,
+                      validator: s.validateTitle,
                       onFieldSubmitted: (_) => _noteFocusNode.requestFocus(),
                       style: AppTypography.bodyMd.copyWith(
                         color: context.colors.onSurface,
                       ),
-                      decoration: const InputDecoration(
-                        hintText: 'Koshary, Metro ticket, Spotify...',
+                      decoration: InputDecoration(
+                        hintText: s.titleHint,
                         errorMaxLines: 2,
                       ),
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    _SectionLabel(label: 'Category'),
+                    _SectionLabel(label: s.categoryLabelHeading),
                     const SizedBox(height: AppSpacing.sm),
                     CategoryGridPicker(
                       items: categoryItems,
@@ -557,7 +557,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                       enabled: !_isSaving,
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    _SectionLabel(label: 'Wallet'),
+                    _SectionLabel(label: s.walletLabelHeading),
                     const SizedBox(height: AppSpacing.sm),
                     Wrap(
                       spacing: AppSpacing.sm,
@@ -565,7 +565,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                       children: <Widget>[
                         for (final wallet in Wallet.values)
                           _SelectablePillChip(
-                            label: wallet.label,
+                            label: s.walletLabel(wallet),
                             icon: walletIcon(wallet),
                             selected: wallet == _wallet,
                             enabled: !_isSaving,
@@ -574,7 +574,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                       ],
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    _SectionLabel(label: 'Date'),
+                    _SectionLabel(label: s.dateLabelHeading),
                     const SizedBox(height: AppSpacing.sm),
                     _DateSelectorRow(
                       today: today,
@@ -584,7 +584,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                       onPickDate: () => _openDatePicker(today),
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    _SectionLabel(label: 'Optional note'),
+                    _SectionLabel(label: s.optionalNote),
                     const SizedBox(height: AppSpacing.sm),
                     _NoteTextField(
                       controller: _noteController,
@@ -611,6 +611,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
     required double horizontalPadding,
     required Widget body,
   }) {
+    final s = AppStrings.of(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
@@ -625,7 +626,7 @@ class _AddEditExpensePageState extends ConsumerState<AddEditExpensePage> {
                 AppSpacing.sm,
               ),
               child: _HeaderBar(
-                title: _isEditMode ? 'Edit expense' : 'Add expense',
+                title: _isEditMode ? s.editExpense : s.addExpense,
                 onClose: _safeBack,
               ),
             ),
@@ -646,13 +647,14 @@ class _HeaderBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Row(
       children: <Widget>[
         Tooltip(
-          message: 'Close',
+          message: s.close,
           child: Semantics(
             button: true,
-            label: 'Close',
+            label: s.close,
             child: Material(
               type: MaterialType.transparency,
               child: Ink(
@@ -736,6 +738,7 @@ class _AmountCurrencyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -744,7 +747,7 @@ class _AmountCurrencyCard extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  'Amount',
+                  s.amount,
                   style: AppTypography.bodySm.copyWith(
                     color: colors.onSurfaceMuted,
                   ),
@@ -765,7 +768,7 @@ class _AmountCurrencyCard extends StatelessWidget {
             enabled: enabled,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textInputAction: TextInputAction.next,
-            validator: ExpenseValidator.amount,
+            validator: s.validateAmount,
             onFieldSubmitted: (_) => onAmountSubmitted(),
             style: AppTypography.tabular(
               AppTypography.displayLgMobile.copyWith(color: colors.onSurface),
@@ -825,11 +828,12 @@ class _CurrencySelectorPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final borderRadius = BorderRadius.circular(AppRadius.pill);
     return Semantics(
       button: true,
       enabled: enabled,
-      label: 'Select currency, $currencyCode',
+      label: s.selectCurrencySemantics(currencyCode),
       child: Material(
         type: MaterialType.transparency,
         child: Ink(
@@ -895,6 +899,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
 
     // 1. Default EGP view.
     if (currencyCode == Expense.egpCode) {
@@ -905,7 +910,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
         alignment: WrapAlignment.spaceBetween,
         children: <Widget>[
           Text(
-            'Default currency',
+            s.defaultCurrency,
             style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
           ),
           _StatusBadge(
@@ -929,15 +934,18 @@ class _CurrencyConversionStrip extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               _StatusBadge(
-                label: 'Saved rate',
+                label: s.savedRate,
                 dotColor: colors.onSurfaceMuted,
                 background: colors.glassTint,
                 foreground: colors.onSurface,
               ),
-              Text(
-                '1 $currencyCode = ${EgpFormatter.formatRate(orig.exchangeRate)} EGP',
-                style: AppTypography.tabular(
-                  AppTypography.bodySm.copyWith(color: colors.onSurface),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  '1 $currencyCode = ${EgpFormatter.formatRate(orig.exchangeRate)} EGP',
+                  style: AppTypography.tabular(
+                    AppTypography.bodySm.copyWith(color: colors.onSurface),
+                  ),
                 ),
               ),
             ],
@@ -947,7 +955,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  EgpFormatter.egp(orig.amountInEgp),
+                  s.formatEgp(orig.amountInEgp),
                   style: AppTypography.tabular(
                     AppTypography.titleMd.copyWith(color: colors.onSurface),
                   ),
@@ -964,13 +972,13 @@ class _CurrencyConversionStrip extends StatelessWidget {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('Refresh'),
+                label: Text(s.refresh),
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Quoted ${EgpFormatter.formatRateTimestamp(orig.exchangeRateTimestamp)}',
+            s.quotedAt(s.formatRateTimestamp(orig.exchangeRateTimestamp)),
             style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
           ),
         ],
@@ -994,7 +1002,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              'Fetching live $currencyCode rate...',
+              s.fetchingLiveRate(currencyCode),
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -1005,9 +1013,9 @@ class _CurrencyConversionStrip extends StatelessWidget {
     }
 
     if (!asyncState.isLoading && asyncState.hasError) {
-      final errorMessage = AppException.friendlyMessage(
+      final errorMessage = s.friendlyError(
         asyncState.error!,
-        fallback: "Couldn't load $currencyCode rate.",
+        fallback: s.couldNotLoadCurrencyRate(currencyCode),
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1035,7 +1043,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: Text(
-                  'Retry',
+                  s.retry,
                   style: AppTypography.labelLg.copyWith(
                     color: colors.coralText,
                   ),
@@ -1045,7 +1053,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Retry when online or switch to EGP to save offline.',
+            s.retryOrSwitchToEgp,
             style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
           ),
         ],
@@ -1071,7 +1079,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
                   _StatusBadge(
-                    label: isLive ? 'Live' : 'Cached',
+                    label: isLive ? s.rateStatusLive : s.rateStatusCached,
                     dotColor: isLive ? colors.success : colors.onSurfaceMuted,
                     background: isLive
                         ? colors.success.withValues(alpha: 0.16)
@@ -1079,10 +1087,13 @@ class _CurrencyConversionStrip extends StatelessWidget {
                     borderColor: isLive ? null : colors.glassBorder,
                     foreground: isLive ? colors.mintText : colors.onSurface,
                   ),
-                  Text(
-                    '1 $currencyCode = ${EgpFormatter.formatRate(quote.rate.rate)} EGP',
-                    style: AppTypography.tabular(
-                      AppTypography.bodySm.copyWith(color: colors.onSurface),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      '1 $currencyCode = ${EgpFormatter.formatRate(quote.rate.rate)} EGP',
+                      style: AppTypography.tabular(
+                        AppTypography.bodySm.copyWith(color: colors.onSurface),
+                      ),
                     ),
                   ),
                 ],
@@ -1103,7 +1114,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
             else
               IconButton(
                 onPressed: enabled ? onRetryRate : null,
-                tooltip: 'Refresh rate',
+                tooltip: s.refreshRate,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 icon: Icon(
@@ -1117,7 +1128,7 @@ class _CurrencyConversionStrip extends StatelessWidget {
         if (convertedEgp != null) ...<Widget>[
           const SizedBox(height: AppSpacing.xs),
           Text(
-            '≈ ${EgpFormatter.egp(convertedEgp)}',
+            '≈ ${s.formatEgp(convertedEgp)}',
             style: AppTypography.tabular(
               AppTypography.titleMd.copyWith(color: colors.onSurface),
             ),
@@ -1126,14 +1137,16 @@ class _CurrencyConversionStrip extends StatelessWidget {
         if (quote.isAheadOfClock) ...<Widget>[
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Your phone clock appears behind this rate timestamp.',
+            s.phoneClockBehindWarning,
             style: AppTypography.labelSm.copyWith(color: colors.coralText),
           ),
         ],
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'Rate ${EgpFormatter.formatRateTimestamp(quote.rate.timestamp)} · '
-          '${CurrencyService.attributionText}',
+          s.rateAtAttribution(
+            s.formatRateTimestamp(quote.rate.timestamp),
+            CurrencyService.attributionText,
+          ),
           style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
         ),
       ],
@@ -1293,24 +1306,25 @@ class _DateSelectorRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final yesterday = DateTime(today.year, today.month, today.day - 1);
     final isTodaySelected = isSameDay(selectedDate, today);
     final isYesterdaySelected = isSameDay(selectedDate, yesterday);
     final isCustomDateSelected = !isTodaySelected && !isYesterdaySelected;
-    final formattedDate = _dateChipFormat.format(selectedDate);
+    final formattedDate = s.formatHeaderDate(selectedDate);
 
     return Wrap(
       spacing: AppSpacing.sm,
       runSpacing: AppSpacing.sm,
       children: <Widget>[
         _SelectablePillChip(
-          label: 'Today',
+          label: s.today,
           selected: isTodaySelected,
           enabled: enabled,
           onTap: () => onSelectDate(today),
         ),
         _SelectablePillChip(
-          label: 'Yesterday',
+          label: s.yesterday,
           selected: isYesterdaySelected,
           enabled: enabled,
           onTap: () => onSelectDate(yesterday),
@@ -1320,7 +1334,7 @@ class _DateSelectorRow extends StatelessWidget {
           icon: Icons.calendar_today_outlined,
           selected: isCustomDateSelected,
           enabled: enabled,
-          semanticsLabel: 'Pick date, $formattedDate',
+          semanticsLabel: s.pickDateSemantics(formattedDate),
           onTap: onPickDate,
         ),
       ],
@@ -1342,6 +1356,7 @@ class _NoteTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final borderRadius = BorderRadius.circular(AppRadius.md);
     return TextFormField(
       controller: controller,
@@ -1350,10 +1365,10 @@ class _NoteTextField extends StatelessWidget {
       minLines: 2,
       maxLines: 4,
       textCapitalization: TextCapitalization.sentences,
-      validator: ExpenseValidator.note,
+      validator: s.validateNote,
       style: AppTypography.bodyMd.copyWith(color: colors.onSurface),
       decoration: InputDecoration(
-        hintText: 'Add a note, receipt reference, or split info...',
+        hintText: s.noteHint,
         errorMaxLines: 2,
         border: OutlineInputBorder(
           borderRadius: borderRadius,
@@ -1397,9 +1412,10 @@ class _BottomSaveBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
     final label = isSaving
-        ? 'Saving...'
-        : (isEditMode ? 'Save changes' : 'Save expense');
+        ? s.saving
+        : (isEditMode ? s.saveChanges : s.saveExpense);
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -1443,6 +1459,7 @@ class _CurrencyPickerSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -1481,14 +1498,14 @@ class _CurrencyPickerSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
-                  'Select currency',
+                  s.selectCurrencyTitle,
                   style: AppTypography.titleMd.copyWith(
                     color: colors.onSurface,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Foreign currencies convert to EGP using live or cached rates.',
+                  s.selectCurrencySubtitle,
                   style: AppTypography.bodySm.copyWith(
                     color: colors.onSurfaceMuted,
                   ),
@@ -1498,7 +1515,7 @@ class _CurrencyPickerSheet extends StatelessWidget {
                   if (i > 0) const SizedBox(height: AppSpacing.sm),
                   _CurrencyOptionRow(
                     code: currencies[i],
-                    name: _currencyName(currencies[i]),
+                    name: s.currencyName(currencies[i]),
                     selected: currencies[i] == selectedCode,
                     primaryColor: colorScheme.primary,
                     onPrimaryColor: colorScheme.onPrimary,
@@ -1601,13 +1618,3 @@ String _formatEditableAmount(double amount) {
   }
   return amount.toStringAsFixed(2);
 }
-
-String _currencyName(String code) => switch (code) {
-  'EGP' => 'Egyptian Pound',
-  'USD' => 'US Dollar',
-  'EUR' => 'Euro',
-  'SAR' => 'Saudi Riyal',
-  'AED' => 'UAE Dirham',
-  'GBP' => 'British Pound',
-  _ => code,
-};

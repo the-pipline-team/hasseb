@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hasseb/app.dart';
 import 'package:hasseb/core/errors/app_exception.dart';
 import 'package:hasseb/models/app_settings.dart';
 import 'package:hasseb/pages/onboarding/onboarding_page.dart';
+import 'package:hasseb/providers/locale_provider.dart';
 import 'package:hasseb/providers/settings_provider.dart';
 import 'package:hasseb/theme/theme.dart';
 import 'package:hasseb/widgets/atmospheric_background.dart';
@@ -225,6 +227,65 @@ void main() {
         expect(find.text('Set your cycle'), findsOneWidget);
         expect(find.text('Save & start tracking'), findsOneWidget);
       }
+    },
+  );
+
+  testWidgets(
+    'quick language toggle switches Onboarding to Arabic RTL with zero overflow at 320px and 2.0x text scale',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MediaQuery(
+            data: MediaQueryData(
+              size: Size(320, 568),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: HassebApp(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(OnboardingPage), findsOneWidget);
+      expect(find.text('Set your cycle'), findsOneWidget);
+      expect(find.text('العربية'), findsOneWidget);
+      expect(
+        Directionality.of(tester.element(find.byType(OnboardingPage))),
+        TextDirection.ltr,
+      );
+
+      await tester.tap(find.text('العربية'));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(OnboardingPage)),
+      );
+      expect(container.read(localeProvider), AppLocale.ar);
+      expect(
+        Directionality.of(tester.element(find.byType(OnboardingPage))),
+        TextDirection.rtl,
+      );
+      expect(find.text('اضبط دورتك الشهرية'), findsOneWidget);
+      expect(find.text('المصروف الشهري'), findsOneWidget);
+      expect(find.text('يوم نزول المصروف'), findsOneWidget);
+      expect(find.text('احفظ وابدأ المتابعة'), findsOneWidget);
+      expect(find.text('English'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Verify Dark RTL at 320px + 2.0x text scale as well.
+      await container
+          .read(settingsProvider.notifier)
+          .setThemeMode(AppThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     },
   );
 }

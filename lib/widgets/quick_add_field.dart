@@ -8,6 +8,8 @@ class QuickAddField extends StatefulWidget {
     super.key,
     required this.onSubmit,
     this.hintText = 'Add: Koshary 45...',
+    this.sendTooltip = 'Quick add',
+    this.sendSemanticsLabel = 'Quick add expense',
     this.enabled = true,
   });
 
@@ -15,6 +17,8 @@ class QuickAddField extends StatefulWidget {
   /// or `false` when invalid so the user can edit their text.
   final Future<bool> Function(String rawInput) onSubmit;
   final String hintText;
+  final String sendTooltip;
+  final String sendSemanticsLabel;
   final bool enabled;
 
   @override
@@ -83,7 +87,12 @@ class _QuickAddFieldState extends State<QuickAddField> {
         child: BackdropFilter(
           filter: AppGlass.backdropFilter(),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 6, 6, 6),
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              AppSpacing.lg,
+              6,
+              6,
+              6,
+            ),
             child: Row(
               children: <Widget>[
                 Expanded(
@@ -117,6 +126,8 @@ class _QuickAddFieldState extends State<QuickAddField> {
                 _SendButton(
                   enabled: isInteractive,
                   isSubmitting: _isSubmitting,
+                  tooltip: widget.sendTooltip,
+                  semanticsLabel: widget.sendSemanticsLabel,
                   onTap: _handleSubmit,
                 ),
               ],
@@ -132,22 +143,26 @@ class _SendButton extends StatelessWidget {
   const _SendButton({
     required this.enabled,
     required this.isSubmitting,
+    required this.tooltip,
+    required this.semanticsLabel,
     required this.onTap,
   });
 
   final bool enabled;
   final bool isSubmitting;
+  final String tooltip;
+  final String semanticsLabel;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Tooltip(
-      message: 'Quick add',
+      message: tooltip,
       child: Semantics(
         button: true,
         enabled: enabled,
-        label: 'Quick add expense',
+        label: semanticsLabel,
         child: Opacity(
           opacity: enabled || isSubmitting ? 1 : 0.45,
           child: Material(

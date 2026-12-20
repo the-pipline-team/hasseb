@@ -99,6 +99,9 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
   Future<void> setThemeMode(AppThemeMode themeMode) =>
       _change((s) => s.copyWith(themeMode: themeMode));
 
+  Future<void> setLocale(AppLocale locale) =>
+      _change((s) => s.copyWith(locale: locale));
+
   Future<void> _change(AppSettings Function(AppSettings saved) next) =>
       _queue.run(() async {
         final storage = _storage;

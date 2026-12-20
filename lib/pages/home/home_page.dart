@@ -2,16 +2,15 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/errors/app_exception.dart';
-import '../../core/formatters/egp_formatter.dart';
 import '../../core/utils/date_cycle_utils.dart';
 import '../../core/utils/expense_id_generator.dart';
 import '../../core/validators/expense_validator.dart';
 import '../../enums/category.dart';
 import '../../enums/wallet.dart';
+import '../../l10n/app_strings.dart';
 import '../../logic/daily_limit.dart';
 import '../../logic/quick_add_parser.dart';
 import '../../models/app_settings.dart';
@@ -31,10 +30,6 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/quick_add_field.dart';
 import '../../widgets/state_widgets.dart';
 import '../shared/expense_ui_helpers.dart';
-
-final DateFormat _headerDateFormat = DateFormat('EEE, MMM d', 'en_US');
-final DateFormat _allowanceDateFormat = DateFormat('MMM d', 'en_US');
-final DateFormat _timeFormat = DateFormat('HH:mm', 'en_US');
 
 /// Main Home screen showing today's dynamic daily limit, allowance countdown,
 /// today's expenses, and quick-add expense bar.
@@ -56,11 +51,9 @@ class _HomePageState extends ConsumerState<HomePage> {
       await ref.read(initialLoadProvider.notifier).acknowledgeWarnings();
     } catch (error) {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not dismiss warnings.',
-        ),
+        s.friendlyError(error, fallback: s.couldNotDismissWarnings),
       );
     } finally {
       if (mounted) {
@@ -70,15 +63,14 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 
   Future<bool> _handleQuickAdd(String rawInput) async {
+    final s = AppStrings.of(context);
     final (:parsed, :needsReview) = _parseQuickAdd(rawInput);
     if (needsReview) {
-      _showSnackBar(
-        'Use "Add expense" for foreign currency or special formats.',
-      );
+      _showSnackBar(s.quickAddNeedsReview);
       return false;
     }
     if (parsed == null) {
-      _showSnackBar('Enter a title and amount, like "Koshary 45"');
+      _showSnackBar(s.quickAddInvalid);
       return false;
     }
 
@@ -108,16 +100,21 @@ class _HomePageState extends ConsumerState<HomePage> {
     try {
       await ref.read(expensesProvider.notifier).add(expense);
       if (!mounted) return true;
+      final currentStrings = AppStrings.of(context);
       _showSnackBar(
-        'Added "${expense.title}" (${EgpFormatter.egp(expense.amountInEgp)})',
+        currentStrings.addedExpenseSnack(
+          expense.title,
+          currentStrings.formatEgp(expense.amountInEgp),
+        ),
       );
       return true;
     } catch (error) {
       if (!mounted) return false;
+      final currentStrings = AppStrings.of(context);
       _showSnackBar(
-        AppException.friendlyMessage(
+        currentStrings.friendlyError(
           error,
-          fallback: 'Could not save expense.',
+          fallback: currentStrings.couldNotSaveExpense,
         ),
       );
       return false;
@@ -128,35 +125,33 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (!_deletingIds.add(expense.id)) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
+    final s = AppStrings.of(context);
     try {
       final deleted = await container
           .read(expensesProvider.notifier)
           .delete(expense.id);
       if (!mounted) return;
+      final currentStrings = AppStrings.of(context);
       final fallbackMargin = _snackBarMargin(context);
       _showHomeSnackBar(
         context,
         messenger: messenger,
-        message: 'Deleted "${deleted.title}"',
+        message: currentStrings.deletedExpenseSnack(deleted.title),
         duration: const Duration(seconds: 3),
         action: SnackBarAction(
-          label: 'Undo',
+          label: currentStrings.undo,
           onPressed: () => _undoDelete(
             container: container,
             messenger: messenger,
             deleted: deleted,
+            strings: currentStrings,
             fallbackMargin: fallbackMargin,
           ),
         ),
       );
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not delete expense.',
-        ),
-      );
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotDeleteExpense));
     } finally {
       _deletingIds.remove(expense.id);
     }
@@ -166,18 +161,20 @@ class _HomePageState extends ConsumerState<HomePage> {
     required ProviderContainer container,
     required ScaffoldMessengerState messenger,
     required Expense deleted,
+    required AppStrings strings,
     required EdgeInsets fallbackMargin,
   }) async {
     try {
       await container.read(expensesProvider.notifier).undo(deleted);
     } catch (error) {
       if (!messenger.mounted) return;
+      final activeStrings = mounted ? AppStrings.of(context) : strings;
       final margin = mounted ? _snackBarMargin(context) : fallbackMargin;
       _presentSnackBar(
         messenger,
-        message: AppException.friendlyMessage(
+        message: activeStrings.friendlyError(
           error,
-          fallback: 'Could not restore expense.',
+          fallback: activeStrings.couldNotRestoreExpense,
         ),
         margin: margin,
       );
@@ -198,20 +195,12 @@ class _HomePageState extends ConsumerState<HomePage> {
       ]);
     } on AppException catch (error) {
       if (!mounted) return;
-      _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh your budget.',
-        ),
-      );
+      final s = AppStrings.of(context);
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotRefreshBudget));
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh your budget.',
-        ),
-      );
+      final s = AppStrings.of(context);
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotRefreshBudget));
     }
   }
 
@@ -354,7 +343,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                 left: horizontalPadding,
                 right: horizontalPadding,
                 bottom: bottomClearance,
-                child: QuickAddField(onSubmit: _handleQuickAdd),
+                child: QuickAddField(
+                  onSubmit: _handleQuickAdd,
+                  hintText: AppStrings.of(context).quickAddHint,
+                  sendTooltip: AppStrings.of(context).quickAddTooltip,
+                  sendSemanticsLabel: AppStrings.of(context).quickAddSemantics,
+                ),
               ),
             ],
           ],
@@ -378,6 +372,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     required double horizontalPadding,
     required double scrollBottomPadding,
   }) {
+    final s = AppStrings.of(context);
     if (error != null) {
       return Column(
         children: <Widget>[
@@ -389,7 +384,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               AppSpacing.sm,
             ),
             child: _HomeHeader(
-              dateText: _headerDateFormat.format(today),
+              dateText: s.formatHeaderDate(today),
               usageRatio: null,
               isOverBudget: false,
               onOpenSettings: () => context.go(AppRoutes.settings),
@@ -401,10 +396,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                   FloatingNavBar.reservedHeight +
                   MediaQuery.paddingOf(context).bottom,
               child: ErrorView(
-                message: AppException.friendlyMessage(
-                  error,
-                  fallback: 'Could not load your budget.',
-                ),
+                message: s.friendlyError(error, fallback: s.couldNotLoadBudget),
+                retryLabel: s.tryAgain,
                 onRetry: _retryLoad,
               ),
             ),
@@ -428,7 +421,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               AppSpacing.sm,
             ),
             child: _HomeHeader(
-              dateText: _headerDateFormat.format(today),
+              dateText: s.formatHeaderDate(today),
               usageRatio: null,
               isOverBudget: false,
               onOpenSettings: () => context.go(AppRoutes.settings),
@@ -439,9 +432,9 @@ class _HomePageState extends ConsumerState<HomePage> {
               bottomClearance:
                   FloatingNavBar.reservedHeight +
                   MediaQuery.paddingOf(context).bottom,
-              child: const Padding(
-                padding: EdgeInsets.all(AppSpacing.xl),
-                child: LoadingView(message: 'Calculating your daily target...'),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: LoadingView(message: s.calculatingDailyTarget),
               ),
             ),
           ),
@@ -449,13 +442,12 @@ class _HomePageState extends ConsumerState<HomePage> {
       );
     }
 
-    final (tone, statusLabel) = _resolveLimitStatus(dailyLimit, settings);
-    final budgetCompact = EgpFormatter.compact(settings.monthlyBudget)
-        .replaceFirst(EgpFormatter.egpPrefix, '');
-    final remainingCompact = EgpFormatter.compact(dailyLimit.remainingInCycle);
-    final daysWord = daysLeft == 1 ? 'day' : 'days';
-    final remainingCycleText =
-        '$remainingCompact / $budgetCompact · $daysLeft $daysWord left';
+    final (tone, statusLabel) = _resolveLimitStatus(dailyLimit, settings, s);
+    final remainingCycleText = s.remainingCycleSummary(
+      remainingInCycle: dailyLimit.remainingInCycle,
+      monthlyBudget: settings.monthlyBudget,
+      daysLeft: daysLeft,
+    );
     final cycleProgress = settings.monthlyBudget > 0
         ? (dailyLimit.cycleSpent / settings.monthlyBudget).clamp(0.0, 1.0)
         : 0.0;
@@ -481,7 +473,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _HomeHeader(
-                    dateText: _headerDateFormat.format(today),
+                    dateText: s.formatHeaderDate(today),
                     usageRatio: usageRatio,
                     isOverBudget: isOverBudget,
                     onOpenSettings: () => context.go(AppRoutes.settings),
@@ -496,19 +488,24 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ],
                   const SizedBox(height: AppSpacing.lg),
                   DailyLimitCard(
-                    availableText: EgpFormatter.egp(dailyLimit.availableNow),
+                    availableText: s.formatEgp(dailyLimit.availableNow),
                     statusLabel: statusLabel,
                     tone: tone,
-                    dailyTargetText: EgpFormatter.egp(dailyLimit.dailyTarget),
-                    spentTodayText: EgpFormatter.egp(dailyLimit.spentToday),
+                    dailyTargetText: s.formatEgp(dailyLimit.dailyTarget),
+                    spentTodayText: s.formatEgp(dailyLimit.spentToday),
+                    availableLabel: s.availableToSpendNow,
+                    dailyTargetLabel: s.dailyTarget,
+                    spentTodayLabel: s.spentToday,
+                    remainingCycleLabel: s.remainingCycleBudget,
+                    addButtonLabel: s.addExpense,
+                    addButtonMeta: s.addButtonMeta,
                     onAddExpense: () => context.push(AppRoutes.addExpense),
                     remainingCycleText: remainingCycleText,
                     cycleProgress: cycleProgress,
                     footer: AllowanceCountdown(
                       daysLeft: daysLeft,
-                      nextAllowanceDateText: _allowanceDateFormat.format(
-                        nextDate,
-                      ),
+                      customLabel: s.nextAllowanceCountdown(daysLeft),
+                      nextAllowanceDateText: s.formatShortMonthDay(nextDate),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xl),
@@ -526,9 +523,9 @@ class _HomePageState extends ConsumerState<HomePage> {
               sliver: SliverToBoxAdapter(
                 child: EmptyView(
                   icon: Icons.receipt_long_outlined,
-                  title: 'No expenses today',
-                  subtitle: 'Log your first expense to keep your daily target accurate.',
-                  actionLabel: 'Add expense',
+                  title: s.noExpensesTodayTitle,
+                  subtitle: s.noExpensesTodaySubtitle,
+                  actionLabel: s.addExpense,
                   onAction: () => context.push(AppRoutes.addExpense),
                 ),
               ),
@@ -548,16 +545,14 @@ class _HomePageState extends ConsumerState<HomePage> {
                     ),
                     child: ExpenseRow(
                       title: expense.title,
-                      subtitle: _expenseSubtitle(expense),
-                      amountText: EgpFormatter.egp(expense.amountInEgp),
+                      subtitle: _expenseSubtitle(expense, s),
+                      amountText: s.formatEgp(expense.amountInEgp),
                       secondaryAmountText: expense.isEgp
                           ? null
-                          : EgpFormatter.money(
-                              expense.amount,
-                              expense.currencyCode,
-                            ),
+                          : s.formatMoney(expense.amount, expense.currencyCode),
                       icon: categoryIcon(expense.category),
                       iconHeroTag: 'expense-icon-${expense.id}',
+                      deleteTooltip: s.delete,
                       onTap: () => context.push(
                         AppRoutes.expenseDetails.replaceFirst(
                           ':id',
@@ -593,6 +588,7 @@ class _HomeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
@@ -602,7 +598,7 @@ class _HomeHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'Today',
+                s.today,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppTypography.bodySm.copyWith(
@@ -612,7 +608,7 @@ class _HomeHeader extends StatelessWidget {
               const SizedBox(height: 2),
               FittedBox(
                 fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: Text(
                   dateText,
                   maxLines: 1,
@@ -627,7 +623,17 @@ class _HomeHeader extends StatelessWidget {
         ),
         if (usageRatio != null) ...<Widget>[
           const SizedBox(width: AppSpacing.sm),
-          _CycleUsagePill(usageRatio: usageRatio!, isOverBudget: isOverBudget),
+          Flexible(
+            fit: FlexFit.loose,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerEnd,
+              child: _CycleUsagePill(
+                usageRatio: usageRatio!,
+                isOverBudget: isOverBudget,
+              ),
+            ),
+          ),
         ],
         const SizedBox(width: AppSpacing.sm),
         _SettingsButton(onTap: onOpenSettings),
@@ -691,7 +697,7 @@ class _CycleUsagePill extends StatelessWidget {
           ),
           const SizedBox(width: 3),
           Text(
-            'used',
+            AppStrings.of(context).used,
             maxLines: 1,
             softWrap: false,
             style: AppTypography.labelSm.copyWith(color: colors.onSurfaceMuted),
@@ -757,11 +763,12 @@ class _SettingsButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Tooltip(
-      message: 'Settings',
+      message: s.settings,
       child: Semantics(
         button: true,
-        label: 'Settings',
+        label: s.settings,
         child: Material(
           type: MaterialType.transparency,
           child: Ink(
@@ -798,8 +805,9 @@ class _StartupWarningsBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final uniqueMessages = <String>{
-      for (final warning in warnings) warning.userMessage,
+      for (final warning in warnings) s.errorMessage(warning.code),
     }.toList(growable: false);
 
     return GlassCard(
@@ -848,7 +856,7 @@ class _StartupWarningsBanner extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: Text(
-              'Dismiss',
+              s.dismiss,
               style: AppTypography.labelLg.copyWith(color: colors.coralText),
             ),
           ),
@@ -866,11 +874,12 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Row(
       children: <Widget>[
         Expanded(
           child: Text(
-            "Today's expenses",
+            s.todaysExpenses,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: AppTypography.titleMd.copyWith(color: colors.onSurface),
@@ -888,7 +897,7 @@ class _SectionHeader extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: Text(
-            'View all',
+            s.viewAll,
             style: AppTypography.labelLg.copyWith(color: colors.onSurfaceMuted),
           ),
         ),
@@ -944,9 +953,10 @@ class _ParsedQuickAdd {
 (DailyLimitTone, String) _resolveLimitStatus(
   DailyLimit limit,
   AppSettings settings,
+  AppStrings s,
 ) {
   if (limit.isOverBudget || limit.availableNow < 0) {
-    return (DailyLimitTone.overBudget, 'Over budget');
+    return (DailyLimitTone.overBudget, s.statusOverBudget);
   }
   final tightDaily =
       limit.dailyTarget == 0 || limit.availableNow <= limit.dailyTarget * 0.25;
@@ -954,14 +964,14 @@ class _ParsedQuickAdd {
       settings.monthlyBudget > 0 &&
       limit.remainingInCycle <= settings.monthlyBudget * 0.15;
   if (tightDaily || tightCycle) {
-    return (DailyLimitTone.caution, 'Tight budget');
+    return (DailyLimitTone.caution, s.statusTightBudget);
   }
-  return (DailyLimitTone.onTrack, 'On track');
+  return (DailyLimitTone.onTrack, s.statusOnTrack);
 }
 
-String _expenseSubtitle(Expense expense) {
-  final timeText = _timeFormat.format(expense.date.toLocal());
-  return '${expense.category.label} · $timeText';
+String _expenseSubtitle(Expense expense, AppStrings s) {
+  final timeText = s.formatTime(expense.date);
+  return '${s.categoryLabel(expense.category)} · $timeText';
 }
 
 Object? _firstError(

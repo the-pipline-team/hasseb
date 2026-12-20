@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/formatters/egp_formatter.dart';
 import '../../core/validators/expense_validator.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/app_settings.dart';
 import '../../models/expense.dart';
 import '../../providers/currency_provider.dart';
@@ -42,6 +43,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _isSavingBudget = false;
   bool _isSavingAllowanceDay = false;
   bool _isSavingTheme = false;
+  bool _isSavingLocale = false;
   bool _isRefreshingRates = false;
   bool _isClearing = false;
 
@@ -113,15 +115,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       await ref.read(settingsProvider.notifier).updateBudget(parsed);
       if (!mounted) return;
       _syncBudgetController(parsed);
-      _showSnackBar('Monthly budget updated');
+      _showSnackBar(AppStrings.of(context).monthlyBudgetUpdated);
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not update monthly budget.',
-        ),
-      );
+      final s = AppStrings.of(context);
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotUpdateBudget));
     } finally {
       if (mounted) {
         setState(() => _isSavingBudget = false);
@@ -132,6 +130,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _openAllowanceDayPicker(int currentDay) async {
     if (_isSavingAllowanceDay || _isClearing) return;
     FocusScope.of(context).unfocus();
+    final s = AppStrings.of(context);
 
     final picked = await showAllowanceDaySheet(
       context,
@@ -139,6 +138,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       minDay: AppSettings.minAllowanceDay,
       maxDay: AppSettings.maxAllowanceDay,
       useRootNavigator: true,
+      title: s.chooseAllowanceDayTitle,
+      subtitle: s.chooseAllowanceDaySubtitle(
+        AppSettings.minAllowanceDay,
+        AppSettings.maxAllowanceDay,
+      ),
+      daySemanticsBuilder: s.dayNumber,
     );
     if (!mounted || picked == null || picked == currentDay) return;
 
@@ -146,13 +151,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     try {
       await ref.read(settingsProvider.notifier).updateAllowanceDay(picked);
       if (!mounted) return;
-      _showSnackBar('Allowance day set to Day $picked');
+      _showSnackBar(AppStrings.of(context).allowanceDayUpdated(picked));
     } catch (error) {
       if (!mounted) return;
+      final currentStrings = AppStrings.of(context);
       _showSnackBar(
-        AppException.friendlyMessage(
+        currentStrings.friendlyError(
           error,
-          fallback: 'Could not update allowance day.',
+          fallback: currentStrings.couldNotUpdateAllowanceDay,
         ),
       );
     } finally {
@@ -172,15 +178,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       await ref.read(settingsProvider.notifier).setThemeMode(mode);
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not update theme.',
-        ),
-      );
+      final s = AppStrings.of(context);
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotUpdateTheme));
     } finally {
       if (mounted) {
         setState(() => _isSavingTheme = false);
+      }
+    }
+  }
+
+  Future<void> _selectLocale(AppLocale locale, AppLocale currentLocale) async {
+    if (_isSavingLocale || _isClearing || locale == currentLocale) return;
+    setState(() => _isSavingLocale = true);
+    try {
+      await ref.read(settingsProvider.notifier).setLocale(locale);
+    } catch (error) {
+      if (!mounted) return;
+      final s = AppStrings.of(context);
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotUpdateLanguage));
+    } finally {
+      if (mounted) {
+        setState(() => _isSavingLocale = false);
       }
     }
   }
@@ -193,21 +211,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (!mounted) return;
       final refreshed = ref.read(currencyProvider(_displayCurrencyCode));
       if (!refreshed.isLoading && refreshed.hasError) {
+        final s = AppStrings.of(context);
         _showSnackBar(
-          AppException.friendlyMessage(
-            refreshed.error!,
-            fallback: 'Could not refresh exchange rates.',
-          ),
+          s.friendlyError(refreshed.error!, fallback: s.couldNotRefreshRates),
         );
       }
     } catch (error) {
       if (!mounted) return;
-      _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh exchange rates.',
-        ),
-      );
+      final s = AppStrings.of(context);
+      _showSnackBar(s.friendlyError(error, fallback: s.couldNotRefreshRates));
     } finally {
       if (mounted) {
         setState(() => _isRefreshingRates = false);
@@ -223,26 +235,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       context: context,
       builder: (dialogContext) {
         final colors = dialogContext.colors;
+        final s = AppStrings.of(dialogContext);
         return AlertDialog(
           backgroundColor: colors.surface,
           title: Text(
-            'Clear all data?',
+            s.clearAllDataTitle,
             style: AppTypography.titleMd.copyWith(color: colors.onSurface),
           ),
           content: Text(
-            'This permanently deletes all saved expenses, your monthly budget '
-            'settings, and cached exchange rates. You will return to setup.',
+            s.clearAllDataBody,
             style: AppTypography.bodyMd.copyWith(color: colors.onSurfaceMuted),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: Text(s.cancel),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               style: TextButton.styleFrom(foregroundColor: colors.coralText),
-              child: const Text('Clear data'),
+              child: Text(s.clearData),
             ),
           ],
         );
@@ -296,13 +308,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _isClearing = false);
+      final s = AppStrings.of(context);
       if (messenger.mounted) {
         _presentSnackBar(
           messenger,
-          message: AppException.friendlyMessage(
-            error,
-            fallback: 'Could not clear your data.',
-          ),
+          message: s.friendlyError(error, fallback: s.couldNotClearData),
           margin: snackMargin,
         );
       }
@@ -323,28 +333,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (!mounted) return;
       final refreshed = ref.read(currencyProvider(_displayCurrencyCode));
       if (!refreshed.isLoading && refreshed.hasError) {
+        final s = AppStrings.of(context);
         _showSnackBar(
-          AppException.friendlyMessage(
-            refreshed.error!,
-            fallback: 'Could not refresh exchange rates.',
-          ),
+          s.friendlyError(refreshed.error!, fallback: s.couldNotRefreshRates),
         );
       }
     } on AppException catch (error) {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh settings.',
-        ),
+        s.friendlyError(error, fallback: s.couldNotRefreshSettings),
       );
     } catch (error) {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       _showSnackBar(
-        AppException.friendlyMessage(
-          error,
-          fallback: 'Could not refresh settings.',
-        ),
+        s.friendlyError(error, fallback: s.couldNotRefreshSettings),
       );
     }
   }
@@ -473,6 +477,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     required double navClearance,
     required double scrollBottomPadding,
   }) {
+    final s = AppStrings.of(context);
     if (isLoadingSettings) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -490,9 +495,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             child: ScrollableStateWrapper(
               bottomClearance: navClearance,
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              child: const Padding(
-                padding: EdgeInsets.all(AppSpacing.xl),
-                child: LoadingView(message: 'Loading settings...'),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: LoadingView(message: s.loadingSettings),
               ),
             ),
           ),
@@ -519,11 +524,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: ErrorView(
                 message: settingsError != null
-                    ? AppException.friendlyMessage(
+                    ? s.friendlyError(
                         settingsError,
-                        fallback: 'Could not load your settings.',
+                        fallback: s.couldNotLoadSettings,
                       )
-                    : 'Could not load your settings.',
+                    : s.couldNotLoadSettings,
+                retryLabel: s.tryAgain,
                 onRetry: _retrySettingsLoad,
               ),
             ),
@@ -575,6 +581,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   _selectThemeMode(mode, settings.themeMode),
             ),
             const SizedBox(height: AppSpacing.md),
+            _LanguageCard(
+              selectedLocale: settings.locale,
+              compactPadding: compactCardPadding,
+              enabled: !_isSavingLocale && !_isClearing,
+              onSelectLocale: (locale) =>
+                  _selectLocale(locale, settings.locale),
+            ),
+            const SizedBox(height: AppSpacing.md),
             _CurrencyRatesCard(
               quoteAsync: usdQuoteAsync ?? const AsyncLoading<RateQuote>(),
               compactPadding: compactCardPadding,
@@ -603,12 +617,13 @@ class _SettingsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          'Preferences',
+          s.preferences,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
@@ -616,9 +631,9 @@ class _SettingsHeader extends StatelessWidget {
         const SizedBox(height: 2),
         FittedBox(
           fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: Text(
-            'Settings',
+            s.settings,
             maxLines: 1,
             softWrap: false,
             style: AppTypography.headlineLg.copyWith(color: colors.onSurface),
@@ -659,6 +674,7 @@ class _BudgetAllowanceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final budgetEditable = !isSavingBudget && !isClearing;
     final allowanceEditable = !isSavingAllowanceDay && !isClearing;
@@ -668,12 +684,12 @@ class _BudgetAllowanceCard extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Text(
-          'Allowance day',
+          s.allowanceDay,
           style: AppTypography.titleMd.copyWith(color: colors.onSurface),
         ),
         const SizedBox(height: 2),
         Text(
-          'Cycle resets monthly',
+          s.cycleResetsMonthly,
           style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
         ),
       ],
@@ -694,7 +710,7 @@ class _BudgetAllowanceCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              'Monthly budget (EGP)',
+              s.monthlyBudgetLabel,
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -709,14 +725,14 @@ class _BudgetAllowanceCard extends StatelessWidget {
               ),
               textInputAction: TextInputAction.done,
               autovalidateMode: AutovalidateMode.onUserInteraction,
-              validator: ExpenseValidator.monthlyBudget,
+              validator: s.validateMonthlyBudget,
               onFieldSubmitted: (_) => onSaveBudget(),
               style: AppTypography.tabular(
                 AppTypography.titleMd.copyWith(color: colors.onSurface),
               ),
               decoration: InputDecoration(
                 hintText: '2500',
-                prefixText: 'EGP ',
+                prefixText: s.egpInputPrefix,
                 prefixStyle: AppTypography.labelLg.copyWith(
                   color: colors.onSurfaceMuted,
                 ),
@@ -726,9 +742,9 @@ class _BudgetAllowanceCard extends StatelessWidget {
             if (isBudgetDirty || isSavingBudget) ...<Widget>[
               const SizedBox(height: AppSpacing.sm),
               Align(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerEnd,
                 child: _CompactPrimaryPillButton(
-                  label: isSavingBudget ? 'Saving...' : 'Save',
+                  label: isSavingBudget ? s.saving : s.save,
                   isLoading: isSavingBudget,
                   onPressed: budgetEditable ? onSaveBudget : null,
                 ),
@@ -860,13 +876,14 @@ class _AllowanceDayPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final borderRadius = BorderRadius.circular(AppRadius.pill);
 
     final pill = Semantics(
       button: true,
       enabled: enabled,
       excludeSemantics: true,
-      label: 'Allowance day, Day $allowanceDay',
+      label: s.allowanceDaySemantics(allowanceDay),
       onTap: enabled ? onTap : null,
       child: Material(
         type: MaterialType.transparency,
@@ -888,7 +905,7 @@ class _AllowanceDayPill extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       Text(
-                        'Day $allowanceDay',
+                        s.dayNumber(allowanceDay),
                         maxLines: 1,
                         softWrap: false,
                         style: AppTypography.tabular(AppTypography.labelLg)
@@ -937,17 +954,16 @@ class _ThemeCard extends StatelessWidget {
   final bool enabled;
   final ValueChanged<AppThemeMode> onSelectMode;
 
-  static const List<(String, AppThemeMode)> _segments =
-      <(String, AppThemeMode)>[
-        ('Light', AppThemeMode.light),
-        ('Dark', AppThemeMode.dark),
-        ('System', AppThemeMode.system),
-      ];
-
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
+    final segments = <(String, AppThemeMode)>[
+      (s.themeLight, AppThemeMode.light),
+      (s.themeDark, AppThemeMode.dark),
+      (s.themeSystem, AppThemeMode.system),
+    ];
 
     return GlassCard(
       padding: EdgeInsets.all(compactPadding ? AppSpacing.md : AppSpacing.lg),
@@ -955,7 +971,7 @@ class _ThemeCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            'Theme',
+            s.theme,
             style: AppTypography.titleMd.copyWith(color: colors.onSurface),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -964,10 +980,11 @@ class _ThemeCard extends StatelessWidget {
             decoration: AppGlass.nested(colors: colors, radius: AppRadius.pill),
             child: Row(
               children: <Widget>[
-                for (final (label, mode) in _segments)
+                for (final (label, mode) in segments)
                   Expanded(
-                    child: _ThemeSegment(
+                    child: _SegmentedOption(
                       label: label,
+                      semanticsLabel: s.themeOptionSemantics(label),
                       selected: mode == selectedMode,
                       enabled: enabled,
                       activeBackground: colorScheme.primary,
@@ -985,9 +1002,70 @@ class _ThemeCard extends StatelessWidget {
   }
 }
 
-class _ThemeSegment extends StatelessWidget {
-  const _ThemeSegment({
+class _LanguageCard extends StatelessWidget {
+  const _LanguageCard({
+    required this.selectedLocale,
+    required this.compactPadding,
+    required this.enabled,
+    required this.onSelectLocale,
+  });
+
+  final AppLocale selectedLocale;
+  final bool compactPadding;
+  final bool enabled;
+  final ValueChanged<AppLocale> onSelectLocale;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
+    final segments = <(String, AppLocale)>[
+      (s.languageEnglish, AppLocale.en),
+      (s.languageArabic, AppLocale.ar),
+    ];
+
+    return GlassCard(
+      padding: EdgeInsets.all(compactPadding ? AppSpacing.md : AppSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            s.language,
+            style: AppTypography.titleMd.copyWith(color: colors.onSurface),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: AppGlass.nested(colors: colors, radius: AppRadius.pill),
+            child: Row(
+              children: <Widget>[
+                for (final (label, locale) in segments)
+                  Expanded(
+                    child: _SegmentedOption(
+                      label: label,
+                      semanticsLabel: s.languageOptionSemantics(label),
+                      selected: locale == selectedLocale,
+                      enabled: enabled,
+                      activeBackground: colorScheme.primary,
+                      activeForeground: colorScheme.onPrimary,
+                      inactiveForeground: colors.onSurfaceMuted,
+                      onTap: () => onSelectLocale(locale),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SegmentedOption extends StatelessWidget {
+  const _SegmentedOption({
     required this.label,
+    required this.semanticsLabel,
     required this.selected,
     required this.enabled,
     required this.activeBackground,
@@ -997,6 +1075,7 @@ class _ThemeSegment extends StatelessWidget {
   });
 
   final String label;
+  final String semanticsLabel;
   final bool selected;
   final bool enabled;
   final Color activeBackground;
@@ -1012,7 +1091,7 @@ class _ThemeSegment extends StatelessWidget {
       enabled: enabled,
       selected: selected,
       excludeSemantics: true,
-      label: '$label theme',
+      label: semanticsLabel,
       onTap: enabled ? onTap : null,
       child: Material(
         type: MaterialType.transparency,
@@ -1070,6 +1149,7 @@ class _CurrencyRatesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final colorScheme = Theme.of(context).colorScheme;
+    final s = AppStrings.of(context);
 
     final isBusy = isRefreshing || quoteAsync.isLoading;
     final hasError = !quoteAsync.isLoading && quoteAsync.hasError;
@@ -1078,7 +1158,7 @@ class _CurrencyRatesCard extends StatelessWidget {
     final Widget badge;
     if (isBusy) {
       badge = _RateStatusBadge(
-        label: 'Updating',
+        label: s.rateStatusUpdating,
         background: colors.glassTint,
         borderColor: colors.glassBorder,
         foreground: colors.onSurface,
@@ -1093,7 +1173,7 @@ class _CurrencyRatesCard extends StatelessWidget {
       );
     } else if (hasError) {
       badge = _RateStatusBadge(
-        label: 'Unavailable',
+        label: s.rateStatusUnavailable,
         background: colors.danger.withValues(alpha: 0.14),
         borderColor: colors.danger.withValues(alpha: 0.35),
         foreground: colors.coralText,
@@ -1101,14 +1181,14 @@ class _CurrencyRatesCard extends StatelessWidget {
       );
     } else if (quote != null && !quote.isCached) {
       badge = _RateStatusBadge(
-        label: 'Live',
+        label: s.rateStatusLive,
         background: colors.success.withValues(alpha: 0.16),
         foreground: colors.mintText,
         dotColor: colors.success,
       );
     } else if (quote != null) {
       badge = _RateStatusBadge(
-        label: 'Cached',
+        label: s.rateStatusCached,
         background: colors.glassTint,
         borderColor: colors.glassBorder,
         foreground: colors.onSurface,
@@ -1116,7 +1196,7 @@ class _CurrencyRatesCard extends StatelessWidget {
       );
     } else {
       badge = _RateStatusBadge(
-        label: 'Unavailable',
+        label: s.rateStatusUnavailable,
         background: colors.danger.withValues(alpha: 0.14),
         borderColor: colors.danger.withValues(alpha: 0.35),
         foreground: colors.coralText,
@@ -1125,8 +1205,8 @@ class _CurrencyRatesCard extends StatelessWidget {
     }
 
     final actionLabel = isBusy
-        ? 'Refreshing...'
-        : (hasError ? 'Retry' : 'Refresh rates');
+        ? s.refreshing
+        : (hasError ? s.retry : s.refreshRates);
 
     return GlassCard(
       padding: EdgeInsets.all(compactPadding ? AppSpacing.md : AppSpacing.lg),
@@ -1142,7 +1222,7 @@ class _CurrencyRatesCard extends StatelessWidget {
               runSpacing: AppSpacing.xs,
               children: <Widget>[
                 Text(
-                  'Currency rates',
+                  s.currencyRates,
                   style: AppTypography.titleMd.copyWith(
                     color: colors.onSurface,
                   ),
@@ -1153,44 +1233,52 @@ class _CurrencyRatesCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           if (quote != null) ...<Widget>[
-            Text(
-              '1 USD = EGP ${EgpFormatter.formatRate(quote.rate.rate)}',
-              style: AppTypography.tabular(AppTypography.titleMd)
-                  .copyWith(color: colors.onSurface),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  '1 USD = EGP ${EgpFormatter.formatRate(quote.rate.rate)}',
+                  style: AppTypography.tabular(AppTypography.titleMd)
+                      .copyWith(color: colors.onSurface),
+                ),
+              ),
             ),
             if (quote.isAheadOfClock) ...<Widget>[
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'Your phone clock appears behind this rate timestamp.',
+                s.phoneClockBehindWarning,
                 style: AppTypography.labelSm.copyWith(color: colors.coralText),
               ),
             ],
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Updated ${EgpFormatter.formatRateTimestamp(quote.rate.timestamp)} · '
-              '${CurrencyService.attributionText}',
+              s.updatedAtAttribution(
+                s.formatRateTimestamp(quote.rate.timestamp),
+                CurrencyService.attributionText,
+              ),
               style: AppTypography.labelSm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
             ),
           ] else if (hasError) ...<Widget>[
             Text(
-              AppException.friendlyMessage(
+              s.friendlyError(
                 quoteAsync.error!,
-                fallback: 'Live rates unavailable offline.',
+                fallback: s.liveRatesUnavailableOffline,
               ),
               style: AppTypography.bodySm.copyWith(color: colors.coralText),
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'EGP tracking works offline. Retry when connected.',
+              s.egpTrackingWorksOffline,
               style: AppTypography.labelSm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
             ),
           ] else ...<Widget>[
             Text(
-              'Fetching latest USD exchange rate...',
+              s.fetchingLatestUsdRate,
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -1357,9 +1445,10 @@ class _ClearDataButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final enabled = onPressed != null;
     final borderRadius = BorderRadius.circular(AppRadius.pill);
-    final label = isClearing ? 'Clearing data...' : 'Clear data';
+    final label = isClearing ? s.clearingData : s.clearData;
 
     final button = Semantics(
       button: true,

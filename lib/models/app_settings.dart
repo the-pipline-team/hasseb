@@ -12,6 +12,36 @@
 // reads AppSettings and must not depend on Flutter. P1's `themeProvider`
 // (P1-T5) maps AppThemeMode → ThemeMode with `toThemeMode()` in one place.
 
+import 'dart:ui' show Locale;
+
+/// Language preference chosen by the user.
+enum AppLocale {
+  en('en'),
+  ar('ar');
+
+  const AppLocale(this.code);
+
+  /// ISO 639-1 language code stored in JSON (`'en'` or `'ar'`).
+  final String code;
+
+  /// True when the locale uses a right-to-left layout direction.
+  bool get isRtl => this == AppLocale.ar;
+
+  /// Converts to Flutter's [Locale].
+  Locale toLocale() => Locale(code);
+
+  String toJson() => code;
+
+  /// Unknown, null, or missing values fall back to [AppLocale.en] for
+  /// backward compatibility with existing persisted settings.
+  static AppLocale fromJson(Object? value) {
+    for (final locale in AppLocale.values) {
+      if (locale.code == value) return locale;
+    }
+    return AppLocale.en;
+  }
+}
+
 /// Theme preference chosen by the user. Mirrors Flutter's ThemeMode values.
 enum AppThemeMode {
   system('system'),
@@ -48,6 +78,7 @@ class AppSettings {
     required this.allowanceDay,
     required this.isOnboarded,
     this.themeMode = AppThemeMode.system,
+    this.locale = AppLocale.en,
   }) {
     // 0 is allowed only so the "not onboarded yet" defaults are valid.
     if (!monthlyBudget.isFinite || monthlyBudget < 0) {
@@ -91,6 +122,9 @@ class AppSettings {
   /// The single persisted theme value (TASKS.md: no separate theme setting).
   final AppThemeMode themeMode;
 
+  /// Persisted display language (`en` or `ar`), defaulting to English.
+  final AppLocale locale;
+
   /// Shared check used by the constructor and by P4's onboarding validation.
   static bool isValidAllowanceDay(int day) =>
       day >= minAllowanceDay && day <= maxAllowanceDay;
@@ -101,18 +135,21 @@ class AppSettings {
     int? allowanceDay,
     bool? isOnboarded,
     AppThemeMode? themeMode,
+    AppLocale? locale,
   }) {
     return AppSettings(
       monthlyBudget: monthlyBudget ?? this.monthlyBudget,
       allowanceDay: allowanceDay ?? this.allowanceDay,
       isOnboarded: isOnboarded ?? this.isOnboarded,
       themeMode: themeMode ?? this.themeMode,
+      locale: locale ?? this.locale,
     );
   }
 
   /// Reads settings from JSON. Throws [FormatException] for missing/invalid
-  /// required fields. A missing or unknown `themeMode` falls back to system,
-  /// so a corrupted theme value never blocks startup.
+  /// required fields. A missing or unknown `themeMode` falls back to system
+  /// and a missing or unknown `locale` falls back to English, so a corrupted
+  /// preference never blocks startup.
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     try {
       return AppSettings(
@@ -120,6 +157,7 @@ class AppSettings {
         allowanceDay: _readInt(json, 'allowanceDay'),
         isOnboarded: _readBool(json, 'isOnboarded'),
         themeMode: AppThemeMode.fromJson(json['themeMode']),
+        locale: AppLocale.fromJson(json['locale']),
       );
     } on ArgumentError catch (error) {
       throw FormatException('Invalid AppSettings: ${error.message}', json);
@@ -131,6 +169,7 @@ class AppSettings {
     'allowanceDay': allowanceDay,
     'isOnboarded': isOnboarded,
     'themeMode': themeMode.toJson(),
+    'locale': locale.toJson(),
   };
 
   @override
@@ -140,17 +179,18 @@ class AppSettings {
           other.monthlyBudget == monthlyBudget &&
           other.allowanceDay == allowanceDay &&
           other.isOnboarded == isOnboarded &&
-          other.themeMode == themeMode;
+          other.themeMode == themeMode &&
+          other.locale == locale;
 
   @override
   int get hashCode =>
-      Object.hash(monthlyBudget, allowanceDay, isOnboarded, themeMode);
+      Object.hash(monthlyBudget, allowanceDay, isOnboarded, themeMode, locale);
 
   @override
   String toString() =>
       'AppSettings(budget: $monthlyBudget, '
       'allowanceDay: $allowanceDay, onboarded: $isOnboarded, '
-      'theme: ${themeMode.jsonValue})';
+      'theme: ${themeMode.jsonValue}, locale: ${locale.code})';
 }
 
 // ---------------------------------------------------------------------------

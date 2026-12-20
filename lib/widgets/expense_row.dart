@@ -16,6 +16,7 @@ class ExpenseRow extends StatelessWidget {
     this.iconHeroTag,
     this.onTap,
     this.onDelete,
+    this.deleteTooltip = 'Delete',
   });
 
   final String title;
@@ -26,6 +27,7 @@ class ExpenseRow extends StatelessWidget {
   final Object? iconHeroTag;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
+  final String deleteTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +45,7 @@ class ExpenseRow extends StatelessWidget {
           onTap: onTap,
           borderRadius: borderRadius,
           child: Padding(
-            padding: EdgeInsets.fromLTRB(
+            padding: EdgeInsetsDirectional.fromSTEB(
               14,
               AppSpacing.sm,
               onDelete != null ? 6 : 14,
@@ -87,7 +89,7 @@ class ExpenseRow extends StatelessWidget {
                         height: 36,
                         child: IconButton(
                           onPressed: onDelete,
-                          tooltip: 'Delete',
+                          tooltip: deleteTooltip,
                           icon: const Icon(Icons.delete_outline),
                           iconSize: 20,
                           padding: EdgeInsets.zero,
@@ -190,7 +192,7 @@ class _AmountColumn extends StatelessWidget {
       children: <Widget>[
         FittedBox(
           fit: BoxFit.scaleDown,
-          alignment: Alignment.centerRight,
+          alignment: AlignmentDirectional.centerEnd,
           child: Text(
             amountText,
             maxLines: 1,
@@ -204,7 +206,7 @@ class _AmountColumn extends StatelessWidget {
           const SizedBox(height: AppSpacing.xs / 2),
           FittedBox(
             fit: BoxFit.scaleDown,
-            alignment: Alignment.centerRight,
+            alignment: AlignmentDirectional.centerEnd,
             child: Text(
               secondaryAmountText!,
               maxLines: 1,

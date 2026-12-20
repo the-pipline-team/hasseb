@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'l10n/app_strings.dart';
 import 'pages/expenses/add_edit_expense_page.dart';
 import 'pages/expenses/expense_details_page.dart';
 import 'pages/history/history_page.dart';
@@ -48,15 +49,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
     initialLocation: AppRoutes.home,
     refreshListenable: refreshBridge,
     redirect: (context, state) => _guardRedirect(ref, state),
-    errorBuilder: (context, state) => Scaffold(
-      body: EmptyView(
-        icon: Icons.explore_off_outlined,
-        title: 'Page not found',
-        subtitle: 'The page you requested does not exist.',
-        actionLabel: 'Go Home',
-        onAction: () => context.go(AppRoutes.home),
-      ),
-    ),
+    errorBuilder: (context, state) {
+      final s = AppStrings.of(context);
+      return Scaffold(
+        body: EmptyView(
+          icon: Icons.explore_off_outlined,
+          title: s.pageNotFoundTitle,
+          subtitle: s.pageNotFoundSubtitle,
+          actionLabel: s.goHome,
+          onAction: () => context.go(AppRoutes.home),
+        ),
+      );
+    },
     routes: <RouteBase>[
       GoRoute(
         path: AppRoutes.onboarding,
@@ -128,12 +132,6 @@ class _AppShell extends StatelessWidget {
   final String location;
   final Widget child;
 
-  static const List<FloatingNavItem> _items = <FloatingNavItem>[
-    FloatingNavItem(icon: Icons.home_outlined, label: 'Home'),
-    FloatingNavItem(icon: Icons.receipt_long_outlined, label: 'History'),
-    FloatingNavItem(icon: Icons.settings_outlined, label: 'Settings'),
-  ];
-
   static const List<String> _paths = <String>[
     AppRoutes.home,
     AppRoutes.history,
@@ -142,6 +140,12 @@ class _AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final items = <FloatingNavItem>[
+      FloatingNavItem(icon: Icons.home_outlined, label: s.navHome),
+      FloatingNavItem(icon: Icons.receipt_long_outlined, label: s.navHistory),
+      FloatingNavItem(icon: Icons.settings_outlined, label: s.navSettings),
+    ];
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final currentIndex = _paths.indexOf(location);
     return Stack(
@@ -153,7 +157,7 @@ class _AppShell extends StatelessWidget {
             right: 0,
             bottom: 0,
             child: FloatingNavBar(
-              items: _items,
+              items: items,
               currentIndex: currentIndex < 0 ? 0 : currentIndex,
               onTap: (index) => context.go(_paths[index]),
             ),

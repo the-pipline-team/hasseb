@@ -207,5 +207,46 @@ void main() {
       };
       expect(() => AppSettings.fromJson(json), throwsFormatException);
     });
+
+    test(
+      'AppLocale serialization, RTL flag, and backward-compatible default',
+      () {
+        expect(AppLocale.en.code, 'en');
+        expect(AppLocale.en.isRtl, isFalse);
+        expect(AppLocale.en.toLocale().languageCode, 'en');
+
+        expect(AppLocale.ar.code, 'ar');
+        expect(AppLocale.ar.isRtl, isTrue);
+        expect(AppLocale.ar.toLocale().languageCode, 'ar');
+
+        expect(AppLocale.fromJson('en'), AppLocale.en);
+        expect(AppLocale.fromJson('ar'), AppLocale.ar);
+        expect(AppLocale.fromJson(null), AppLocale.en);
+        expect(AppLocale.fromJson('fr'), AppLocale.en);
+        expect(AppLocale.fromJson(123), AppLocale.en);
+
+        expect(AppSettings.initial().locale, AppLocale.en);
+
+        final arSettings = AppSettings(
+          monthlyBudget: 3100,
+          allowanceDay: 5,
+          isOnboarded: true,
+          themeMode: AppThemeMode.dark,
+          locale: AppLocale.ar,
+        );
+        expect(AppSettings.fromJson(arSettings.toJson()), arSettings);
+        expect(
+          arSettings == arSettings.copyWith(locale: AppLocale.en),
+          isFalse,
+        );
+
+        // Legacy JSON without a `locale` key defaults safely to AppLocale.en.
+        final legacyJson = arSettings.toJson()..remove('locale');
+        final decodedLegacy = AppSettings.fromJson(legacyJson);
+        expect(decodedLegacy.locale, AppLocale.en);
+        expect(decodedLegacy.monthlyBudget, 3100);
+        expect(decodedLegacy.themeMode, AppThemeMode.dark);
+      },
+    );
   });
 }

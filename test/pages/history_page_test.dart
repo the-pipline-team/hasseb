@@ -108,6 +108,7 @@ Widget _buildTestApp({
   SettingsNotifier? settingsNotifier,
   DateTime? now,
   ThemeData? theme,
+  Locale? locale,
   GoRouter? router,
   TextScaler? textScaler,
   EdgeInsets viewInsets = EdgeInsets.zero,
@@ -152,6 +153,9 @@ Widget _buildTestApp({
     ],
     child: MaterialApp.router(
       theme: theme ?? AppTheme.light,
+      locale: locale,
+      supportedLocales: const <Locale>[Locale('en'), Locale('ar')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: effectiveRouter,
       builder: (context, child) {
         Widget wrapped = AtmosphericBackground(
@@ -848,5 +852,93 @@ void main() {
         );
       },
     );
+  });
+
+  group('HistoryPage Arabic RTL', () {
+    for (final (modeName, theme) in <(String, ThemeData)>[
+      ('Light', AppTheme.light),
+      ('Dark', AppTheme.dark),
+    ]) {
+      testWidgets(
+        'renders Arabic categories, dates, mirrored chevrons, and zero overflow at 320px and 2.0x text scale ($modeName)',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 568);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          final expenses = <Expense>[
+            _egpExpense(
+              id: 'ar-hist-1',
+              title: 'غداء كشري',
+              amount: 55,
+              category: ExpenseCategory.food,
+              wallet: Wallet.cash,
+              date: DateTime(2026, 12, 18, 13, 0),
+            ),
+            _egpExpense(
+              id: 'ar-hist-2',
+              title: 'مترو الجامعة',
+              amount: 10,
+              category: ExpenseCategory.transport,
+              wallet: Wallet.card,
+              date: DateTime(2026, 12, 17, 9, 0),
+            ),
+          ];
+
+          await tester.pumpWidget(
+            _buildTestApp(
+              expensesNotifier: _FakeExpensesNotifier(expenses),
+              theme: theme,
+              locale: const Locale('ar'),
+              textScaler: const TextScaler.linear(2.0),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            Directionality.of(tester.element(find.byType(HistoryPage))),
+            TextDirection.rtl,
+          );
+          expect(find.text('الشهر الميلادي'), findsOneWidget);
+          expect(find.text('السجل'), findsOneWidget);
+          expect(find.text('ديسمبر 2026'), findsOneWidget);
+          expect(find.text('الكل'), findsOneWidget);
+          expect(find.text('أكل'), findsOneWidget);
+          expect(find.text('مواصلات'), findsOneWidget);
+          expect(find.text('مصروفان'), findsOneWidget);
+          expect(find.text('أكل · كاش'), findsOneWidget);
+
+          // In RTL, Previous month chevron points right and Next month points left.
+          final prevButton = find.byTooltip('الشهر السابق');
+          final nextButton = find.byTooltip('الشهر التالي');
+          expect(
+            find.descendant(
+              of: prevButton,
+              matching: find.byIcon(Icons.chevron_right_rounded),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: nextButton,
+              matching: find.byIcon(Icons.chevron_left_rounded),
+            ),
+            findsOneWidget,
+          );
+
+          // Scroll down to verify the second grouped day's expense row.
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -350),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('مواصلات · كارت'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   });
 }

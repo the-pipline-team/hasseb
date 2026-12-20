@@ -19,6 +19,7 @@ import 'package:hasseb/pages/settings/settings_page.dart';
 import 'package:hasseb/providers/currency_provider.dart';
 import 'package:hasseb/providers/expenses_provider.dart';
 import 'package:hasseb/providers/initial_load_provider.dart';
+import 'package:hasseb/providers/locale_provider.dart';
 import 'package:hasseb/providers/settings_provider.dart';
 import 'package:hasseb/providers/storage_provider.dart';
 import 'package:hasseb/providers/theme_provider.dart';
@@ -65,6 +66,7 @@ class _SpySettingsNotifier extends SettingsNotifier {
   final List<double> updatedBudgets = <double>[];
   final List<int> updatedAllowanceDays = <int>[];
   final List<AppThemeMode> updatedThemes = <AppThemeMode>[];
+  final List<AppLocale> updatedLocales = <AppLocale>[];
   Completer<void>? budgetGate;
   Object? errorToThrow;
 
@@ -105,6 +107,14 @@ class _SpySettingsNotifier extends SettingsNotifier {
     updatedThemes.add(themeMode);
     if (errorToThrow != null) throw errorToThrow!;
     _current = _current.copyWith(themeMode: themeMode);
+    state = AsyncData<AppSettings>(_current);
+  }
+
+  @override
+  Future<void> setLocale(AppLocale locale) async {
+    updatedLocales.add(locale);
+    if (errorToThrow != null) throw errorToThrow!;
+    _current = _current.copyWith(locale: locale);
     state = AsyncData<AppSettings>(_current);
   }
 }
@@ -177,6 +187,7 @@ Widget _buildTestApp({
   required SettingsNotifier settingsNotifier,
   CurrencyService? currencyService,
   ThemeData? theme,
+  Locale? locale,
   TextScaler? textScaler,
   EdgeInsets viewInsets = EdgeInsets.zero,
   GoRouter? router,
@@ -207,6 +218,9 @@ Widget _buildTestApp({
     ],
     child: MaterialApp.router(
       theme: theme ?? AppTheme.light,
+      locale: locale,
+      supportedLocales: const <Locale>[Locale('en'), Locale('ar')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: effectiveRouter,
       builder: (context, child) {
         Widget wrapped = child ?? const SizedBox.shrink();
@@ -230,12 +244,14 @@ AppSettings _sampleSettings({
   double monthlyBudget = 3000,
   int allowanceDay = 5,
   AppThemeMode themeMode = AppThemeMode.system,
+  AppLocale locale = AppLocale.en,
 }) {
   return AppSettings(
     monthlyBudget: monthlyBudget,
     allowanceDay: allowanceDay,
     isOnboarded: true,
     themeMode: themeMode,
+    locale: locale,
   );
 }
 
@@ -1220,5 +1236,136 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  });
+
+  group('SettingsPage bilingual localization & RTL', () {
+    testWidgets(
+      'switching English <-> العربية updates localeProvider, flips Directionality to RTL, translates cards/badges, and persists',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final storage = await StorageService.create();
+        await storage.saveSettings(_sampleSettings());
+        final adapter = _SwitchableRateAdapter();
+        final currencyService = CurrencyService(
+          storage,
+          adapter: adapter,
+          clock: () => _fixedNow,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              clockProvider.overrideWithValue(() => _fixedNow),
+              storageProvider.overrideWith((ref) async => storage),
+              currencyServiceProvider.overrideWithValue(currencyService),
+            ],
+            child: const HassebApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Navigate to Settings tab.
+        await tester.tap(find.bySemanticsLabel('Settings').first);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SettingsPage), findsOneWidget);
+        expect(find.text('Language'), findsOneWidget);
+        expect(find.text('English'), findsOneWidget);
+        expect(find.text('العربية'), findsOneWidget);
+        expect(
+          Directionality.of(tester.element(find.byType(SettingsPage))),
+          TextDirection.ltr,
+        );
+
+        // Tap العربية to switch to Arabic RTL.
+        await tester.ensureVisible(find.text('العربية'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('العربية'));
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SettingsPage)),
+        );
+        expect(container.read(localeProvider), AppLocale.ar);
+        expect((await storage.loadSettings()).value.locale, AppLocale.ar);
+        expect(
+          Directionality.of(tester.element(find.byType(SettingsPage))),
+          TextDirection.rtl,
+        );
+        expect(find.text('التفضيلات'), findsOneWidget);
+        expect(find.text('الإعدادات'), findsOneWidget);
+        expect(find.text('المظهر'), findsOneWidget);
+        expect(find.text('اللغة'), findsOneWidget);
+        expect(find.text('أسعار الصرف'), findsOneWidget);
+        expect(find.text('مباشر'), findsOneWidget);
+        expect(find.text('1 USD = EGP 50.00'), findsOneWidget);
+        expect(find.text('مسح البيانات'), findsOneWidget);
+
+        // Switch back to English LTR.
+        await tester.ensureVisible(find.text('English'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('English'));
+        await tester.pumpAndSettle();
+
+        expect(container.read(localeProvider), AppLocale.en);
+        expect(
+          Directionality.of(tester.element(find.byType(SettingsPage))),
+          TextDirection.ltr,
+        );
+        expect(find.text('Settings'), findsOneWidget);
+        expect(find.text('Live'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final (modeName, theme) in <(String, ThemeData)>[
+      ('Light', AppTheme.light),
+      ('Dark', AppTheme.dark),
+    ]) {
+      testWidgets(
+        'zero overflow in Arabic RTL at 320px and 2.0x text scale in $modeName mode',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 568);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          final adapter = _SwitchableRateAdapter();
+          final currencyService = await _createCurrencyService(
+            adapter: adapter,
+          );
+          final notifier = _SpySettingsNotifier(
+            _sampleSettings(
+              monthlyBudget: 12500,
+              allowanceDay: 28,
+              locale: AppLocale.ar,
+            ),
+          );
+
+          await tester.pumpWidget(
+            _buildTestApp(
+              settingsNotifier: notifier,
+              currencyService: currencyService,
+              theme: theme,
+              locale: const Locale('ar'),
+              textScaler: const TextScaler.linear(2.0),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            Directionality.of(tester.element(find.byType(SettingsPage))),
+            TextDirection.rtl,
+          );
+          expect(find.text('الإعدادات'), findsOneWidget);
+          expect(find.text('اللغة'), findsOneWidget);
+          expect(find.text('أسعار الصرف'), findsOneWidget);
+          expect(find.text('مباشر'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   });
 }

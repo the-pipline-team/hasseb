@@ -2,12 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/errors/app_exception.dart';
 import '../../core/formatters/egp_formatter.dart';
 import '../../enums/category.dart';
+import '../../l10n/app_strings.dart';
 import '../../models/expense.dart';
 import '../../providers/expenses_provider.dart';
 import '../../router.dart';
@@ -17,11 +16,6 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/pill_button.dart';
 import '../../widgets/state_widgets.dart';
 import '../shared/expense_ui_helpers.dart';
-
-final DateFormat _fullDateTimeFormat = DateFormat(
-  'EEE, MMM d, yyyy · HH:mm',
-  'en_US',
-);
 
 /// Full-screen receipt view for a single expense, showing its saved currency
 /// conversion snapshot (when foreign), wallet/date/note metadata, and Edit /
@@ -63,25 +57,29 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
       context: context,
       builder: (dialogContext) {
         final colors = dialogContext.colors;
+        final s = AppStrings.of(dialogContext);
         return AlertDialog(
           backgroundColor: colors.surface,
           title: Text(
-            'Delete expense?',
+            s.deleteExpenseTitle,
             style: AppTypography.titleMd.copyWith(color: colors.onSurface),
           ),
           content: Text(
-            'Remove "${expense.title}" (${EgpFormatter.egp(expense.amountInEgp)}) from your expenses?',
+            s.deleteExpenseBody(
+              expense.title,
+              s.formatEgp(expense.amountInEgp),
+            ),
             style: AppTypography.bodyMd.copyWith(color: colors.onSurfaceMuted),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: Text(s.cancel),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               style: TextButton.styleFrom(foregroundColor: colors.coralText),
-              child: const Text('Delete'),
+              child: Text(s.delete),
             ),
           ],
         );
@@ -94,6 +92,7 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
 
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
+    final s = AppStrings.of(context);
     final snackMargin = EdgeInsets.fromLTRB(
       AppSpacing.md,
       0,
@@ -115,13 +114,14 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
               behavior: SnackBarBehavior.floating,
               margin: snackMargin,
               duration: const Duration(seconds: 3),
-              content: Text('Deleted "${deleted.title}"'),
+              content: Text(s.deletedExpenseSnack(deleted.title)),
               action: SnackBarAction(
-                label: 'Undo',
+                label: s.undo,
                 onPressed: () => _undoDelete(
                   container: container,
                   messenger: messenger,
                   deleted: deleted,
+                  strings: s,
                   margin: snackMargin,
                 ),
               ),
@@ -141,10 +141,7 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
               behavior: SnackBarBehavior.floating,
               margin: snackMargin,
               content: Text(
-                AppException.friendlyMessage(
-                  error,
-                  fallback: 'Could not delete expense.',
-                ),
+                s.friendlyError(error, fallback: s.couldNotDeleteExpense),
               ),
             ),
           );
@@ -154,6 +151,7 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final expensesAsync = ref.watch(expensesProvider);
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPadding = screenWidth < 360
@@ -174,19 +172,20 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
 
     final Widget body;
     if (isLoading) {
-      body = const ScrollableStateWrapper(
+      body = ScrollableStateWrapper(
         child: Padding(
-          padding: EdgeInsets.all(AppSpacing.xl),
-          child: LoadingView(message: 'Loading expense...'),
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: LoadingView(message: s.loadingExpense),
         ),
       );
     } else if (hasError) {
       body = ScrollableStateWrapper(
         child: ErrorView(
-          message: AppException.friendlyMessage(
+          message: s.friendlyError(
             expensesAsync.error!,
-            fallback: 'Could not load expense.',
+            fallback: s.couldNotLoadExpense,
           ),
+          retryLabel: s.tryAgain,
           onRetry: () => ref.invalidate(expensesProvider),
         ),
       );
@@ -194,9 +193,9 @@ class _ExpenseDetailsPageState extends ConsumerState<ExpenseDetailsPage> {
       body = ScrollableStateWrapper(
         child: EmptyView(
           icon: Icons.receipt_long_outlined,
-          title: 'Expense not found',
-          subtitle: 'This expense may have been deleted.',
-          actionLabel: 'Go back',
+          title: s.expenseNotFound,
+          subtitle: s.thisExpenseMayHaveBeenDeleted,
+          actionLabel: s.goBack,
           onAction: () => _safeBack(context),
         ),
       );
@@ -252,13 +251,14 @@ class _DetailsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Row(
       children: <Widget>[
         Tooltip(
-          message: 'Back',
+          message: s.back,
           child: Semantics(
             button: true,
-            label: 'Back',
+            label: s.back,
             child: Material(
               type: MaterialType.transparency,
               child: Ink(
@@ -285,7 +285,7 @@ class _DetailsHeader extends StatelessWidget {
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: Text(
-            'Expense details',
+            s.expenseDetails,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
@@ -311,10 +311,11 @@ class _ExpenseReceiptCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final noteText = expense.note?.trim() ?? '';
     final hasNote = noteText.isNotEmpty;
-    final shortDateTime = EgpFormatter.formatRateTimestamp(expense.date);
-    final fullDateTime = _fullDateTimeFormat.format(expense.date.toLocal());
+    final shortDateTime = s.formatRateTimestamp(expense.date);
+    final fullDateTime = s.formatFullDateTime(expense.date);
 
     return GlassCard(
       padding: EdgeInsets.all(
@@ -332,20 +333,22 @@ class _ExpenseReceiptCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.lg),
           if (!expense.isEgp) ...<Widget>[
             Text(
-              'Original amount ${EgpFormatter.money(expense.amount, expense.currencyCode)}',
+              s.originalAmount(
+                s.formatMoney(expense.amount, expense.currencyCode),
+              ),
               style: AppTypography.tabular(AppTypography.bodySm)
                   .copyWith(color: colors.onSurfaceMuted),
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Saved EGP amount',
+              s.savedEgpAmount,
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
             ),
           ] else
             Text(
-              'Amount',
+              s.amount,
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -353,9 +356,9 @@ class _ExpenseReceiptCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.xs),
           FittedBox(
             fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: Text(
-              EgpFormatter.egp(expense.amountInEgp),
+              s.formatEgp(expense.amountInEgp),
               maxLines: 1,
               softWrap: false,
               style: AppTypography.tabular(AppTypography.displayLgMobile)
@@ -368,7 +371,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
           ],
           Divider(color: colors.glassBorder, height: AppSpacing.xl * 1.25),
           _MetadataRow(
-            label: 'Wallet',
+            label: s.walletLabelHeading,
             valueBuilder: (alignEnd) => Row(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: alignEnd
@@ -383,7 +386,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
-                    expense.wallet.label,
+                    s.walletLabel(expense.wallet),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: alignEnd ? TextAlign.end : TextAlign.start,
@@ -397,7 +400,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           _MetadataRow(
-            label: 'Date',
+            label: s.dateLabelHeading,
             valueBuilder: (alignEnd) => Text(
               fullDateTime,
               textAlign: alignEnd ? TextAlign.end : TextAlign.start,
@@ -408,7 +411,7 @@ class _ExpenseReceiptCard extends StatelessWidget {
           if (hasNote) ...<Widget>[
             Divider(color: colors.glassBorder, height: AppSpacing.xl),
             Text(
-              'Note',
+              s.note,
               style: AppTypography.bodySm.copyWith(
                 color: colors.onSurfaceMuted,
               ),
@@ -468,7 +471,7 @@ class _ReceiptHeaderRow extends StatelessWidget {
         ),
         const SizedBox(height: 2),
         Text(
-          category.label,
+          AppStrings.of(context).categoryLabel(category),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppTypography.bodySm.copyWith(color: colors.onSurfaceMuted),
@@ -545,11 +548,10 @@ class _ForeignSnapshotCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final rateText =
         '1 ${expense.currencyCode} = EGP ${EgpFormatter.formatRate(expense.exchangeRate)}';
-    final timestampText = EgpFormatter.formatRateTimestamp(
-      expense.exchangeRateTimestamp,
-    );
+    final timestampText = s.formatRateTimestamp(expense.exchangeRateTimestamp);
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -558,17 +560,20 @@ class _ForeignSnapshotCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _MetadataRow(
-            label: 'Rate used',
-            valueBuilder: (alignEnd) => Text(
-              rateText,
-              textAlign: alignEnd ? TextAlign.end : TextAlign.start,
-              style: AppTypography.tabular(AppTypography.labelLg)
-                  .copyWith(color: colors.onSurface),
+            label: s.rateUsed,
+            valueBuilder: (alignEnd) => Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                rateText,
+                textAlign: alignEnd ? TextAlign.end : TextAlign.start,
+                style: AppTypography.tabular(AppTypography.labelLg)
+                    .copyWith(color: colors.onSurface),
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
           _MetadataRow(
-            label: 'Rate timestamp',
+            label: s.rateTimestamp,
             valueBuilder: (alignEnd) => Text(
               timestampText,
               textAlign: alignEnd ? TextAlign.end : TextAlign.start,
@@ -578,7 +583,7 @@ class _ForeignSnapshotCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           Align(
-            alignment: Alignment.centerRight,
+            alignment: AlignmentDirectional.centerEnd,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: colors.glassTint,
@@ -601,7 +606,7 @@ class _ForeignSnapshotCard extends StatelessWidget {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        'Locked snapshot',
+                        s.lockedSnapshot,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppTypography.labelSm.copyWith(
@@ -663,7 +668,7 @@ class _MetadataRow extends StatelessWidget {
             const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Align(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerEnd,
                 child: valueBuilder(true),
               ),
             ),
@@ -688,6 +693,7 @@ class _BottomActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -702,7 +708,7 @@ class _BottomActionBar extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: PillButton(
-              label: 'Edit',
+              label: s.edit,
               style: PillButtonStyle.primary,
               icon: const Icon(Icons.edit_outlined, size: 18),
               onPressed: isDeleting ? null : onEdit,
@@ -733,9 +739,10 @@ class _DeleteActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final s = AppStrings.of(context);
     final enabled = onPressed != null;
     final borderRadius = BorderRadius.circular(AppRadius.pill);
-    final label = isDeleting ? 'Deleting...' : 'Delete';
+    final label = isDeleting ? s.deleting : s.delete;
 
     final button = Semantics(
       button: true,
@@ -806,6 +813,7 @@ Future<void> _undoDelete({
   required ProviderContainer container,
   required ScaffoldMessengerState messenger,
   required Expense deleted,
+  required AppStrings strings,
   required EdgeInsets margin,
 }) async {
   try {
@@ -819,9 +827,9 @@ Future<void> _undoDelete({
           behavior: SnackBarBehavior.floating,
           margin: margin,
           content: Text(
-            AppException.friendlyMessage(
+            strings.friendlyError(
               error,
-              fallback: 'Could not restore expense.',
+              fallback: strings.couldNotRestoreExpense,
             ),
           ),
         ),
