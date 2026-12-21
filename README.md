@@ -375,7 +375,7 @@ Exchange rates are powered by [Rates By Exchange Rate API](https://www.exchanger
 | :--- | :---: |
 | Mostafa Karam Abdelhady(team leader)| `372` |
 | Youssef Mohamed El-Sayed Mohamed | `438` |
-| Jasser Mohamed Abdelmoaty | `96` |
+| gasser Mohamed Abdelmoaty | `96` |
 | Nader El-Sayed Mohamed | `392` |
 | Sama Mohamed Helmy | `162` |
 | Mariam Emad Tawfik | `363` |
